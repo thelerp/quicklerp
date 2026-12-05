@@ -1,10 +1,12 @@
 #pragma once
 
+#include <qelapsedtimer.h>
 #include <qobject.h>
 #include <qproperty.h>
 #include <qqmlintegration.h>
 #include <qquickitem.h>
 #include <qsgnode.h>
+#include <qtimer.h>
 #include <qtmetamacros.h>
 
 #include "manager.hpp"
@@ -31,6 +33,8 @@ class ScreencopyView: public QQuickItem {
 	/// If true, a live video feed from the capture source will be displayed instead of a still image.
 	/// Defaults to false.
 	Q_PROPERTY(bool live READ live WRITE setLive NOTIFY liveChanged);
+	/// Maximum live capture rate in frames per second (0 = uncapped).
+	Q_PROPERTY(qreal maxFps READ maxFps WRITE setMaxFps NOTIFY maxFpsChanged);
 	/// If true, the view has content ready to display. Content is not always immediately available,
 	/// and this property can be used to avoid displaying it until ready.
 	Q_PROPERTY(bool hasContent READ default NOTIFY hasContentChanged BINDABLE bindableHasContent);
@@ -58,6 +62,9 @@ public:
 	[[nodiscard]] bool live() const { return this->mLive; }
 	void setLive(bool live);
 
+	[[nodiscard]] qreal maxFps() const { return this->mMaxFps; }
+	void setMaxFps(qreal maxFps);
+
 	[[nodiscard]] QBindable<bool> bindableHasContent() { return &this->bHasContent; }
 	[[nodiscard]] QBindable<QSize> bindableSourceSize() { return &this->bSourceSize; }
 	[[nodiscard]] QBindable<QSizeF> bindableConstraintSize() { return &this->bConstraintSize; }
@@ -69,11 +76,13 @@ signals:
 	void captureSourceChanged();
 	void paintCursorsChanged();
 	void liveChanged();
+	void maxFpsChanged();
 	void hasContentChanged();
 	void sourceSizeChanged();
 	void constraintSizeChanged();
 
 protected:
+	void itemChange(ItemChange change, const ItemChangeData& value) override;
 	QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
 private slots:
@@ -86,6 +95,8 @@ private:
 	void destroyContext(bool update = true);
 	void createContext();
 	void updateImplicitSize();
+	[[nodiscard]] bool shouldCapture() const;
+	void scheduleNextCapture();
 
 	// clang-format off
 	Q_OBJECT_BINDABLE_PROPERTY(ScreencopyView, bool, bHasContent, &ScreencopyView::hasContentChanged);
@@ -97,6 +108,9 @@ private:
 	QObject* mCaptureSource = nullptr;
 	bool mPaintCursors = false;
 	bool mLive = false;
+	qreal mMaxFps = 0.0;
+	QElapsedTimer mLastCapture;
+	QTimer mCaptureTimer;
 	ScreencopyContext* context = nullptr;
 	bool completed = false;
 };
