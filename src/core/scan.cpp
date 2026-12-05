@@ -15,6 +15,7 @@
 #include <qloggingcategory.h>
 #include <qpair.h>
 #include <qstring.h>
+#include <qtenvironmentvariables.h>
 #include <qtextstream.h>
 
 #include "logcat.hpp"
@@ -26,7 +27,10 @@ bool QmlScanner::readAndHashFile(const QString& path, QByteArray& data) {
 	auto file = QFile(path);
 	if (!file.open(QFile::ReadOnly)) return false;
 	data = file.readAll();
-	this->fileHashes.insert(path, QCryptographicHash::hash(data, QCryptographicHash::Md5));
+	static const bool noWatch = qEnvironmentVariableIntValue("QS_NO_WATCH") == 1;
+	if (!noWatch) {
+		this->fileHashes.insert(path, QCryptographicHash::hash(data, QCryptographicHash::Md5));
+	}
 	return true;
 }
 
@@ -145,7 +149,8 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 	QString overrideText;
 	bool isOverridden = false;
 
-	auto& pragmaEngine = *QmlScanner::preprocEngine();
+	const bool hasPreproc = fileData.contains("//@ if");
+	QJSEngine* pragmaEngine = hasPreproc ? QmlScanner::preprocEngine() : nullptr;
 
 	auto postError = [&, this](QString error) {
 		this->scanErrors.append({.file = path, .message = std::move(error), .line = lineNum});
@@ -198,9 +203,14 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 			}
 		}
 
+		if (!hasPreproc) {
+			if (!inHeader) break;
+			continue;
+		}
+
 		if (line.startsWith("//@ if ")) {
 			auto code = line.sliced(7);
-			auto value = pragmaEngine.evaluate(code, path, 1234);
+			auto value = pragmaEngine->evaluate(code, path, 1234);
 			bool mask = true;
 
 			if (value.isError()) {
@@ -226,8 +236,10 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 			}
 		}
 
-		if (!hideMask && sourceMasked) overrideText.append("// MASKED: " % rawLine % '\n');
-		else overrideText.append(rawLine % '\n');
+		if (hasPreproc) {
+			if (!hideMask && sourceMasked) overrideText.append("// MASKED: " % rawLine % '\n');
+			else overrideText.append(rawLine % '\n');
+		}
 
 	next:;
 	}

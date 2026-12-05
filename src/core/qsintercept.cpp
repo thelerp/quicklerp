@@ -51,17 +51,42 @@ QUrl QsUrlInterceptor::intercept(
 		// Some types such as Image take into account where they are loading from, and force
 		// asynchronous loading over a network. qs: is considered to be over a network.
 		// In those cases we want to return a file:// url so asynchronous loading is not forced.
-		if (type == QQmlAbstractUrlInterceptor::DataType::UrlString) {
-			// Qt.resolvedUrl and context->resolvedUrl can use this on qml files, in which
-			// case we want to keep the intercept, otherwise objects created from those paths
-			// will not be able to use singletons.
-			if (path.endsWith(".qml")) return url;
-
+		// Return file:// for unmodified QML/JS/qmldir/URL files so Qt's QML disk cache (.qmlc/.jsc)
+		// caches them consistently; synthesized qmldir and preprocessed files remain routed through qs:.
+		if ((type == QQmlAbstractUrlInterceptor::DataType::UrlString
+		     || type == QQmlAbstractUrlInterceptor::DataType::QmlFile
+		     || type == QQmlAbstractUrlInterceptor::DataType::JavaScriptFile
+		     || type == QQmlAbstractUrlInterceptor::DataType::QmldirFile)
+		    && !this->fileIntercepts.contains(path))
+		{
 			auto newUrl = url;
 			newUrl.setScheme("file");
-			// above check asserts path starts with /qs/
 			newUrl.setPath(path);
 			qCDebug(logQsIntercept) << "Rewrote intercept" << url << "to" << newUrl;
+			return newUrl;
+		}
+	}
+
+	if (url.scheme() == "file"
+	    && (type == QQmlAbstractUrlInterceptor::DataType::QmldirFile
+	        || type == QQmlAbstractUrlInterceptor::DataType::QmlFile))
+	{
+		const auto path = url.path();
+		auto it = this->fileIntercepts.constFind(path);
+		if (it != this->fileIntercepts.constEnd()) {
+			// For directory qmldir lookups, only divert to qs: when the synthesized
+			// qmldir actually declares a singleton or internal type; otherwise let
+			// Qt resolve normal file:// components synchronously without QNetworkReply.
+			if (type == QQmlAbstractUrlInterceptor::DataType::QmldirFile
+			    && !it.value().contains("singleton ")
+			    && !it.value().contains("internal "))
+			{
+				return url;
+			}
+			auto newUrl = url;
+			newUrl.setScheme("qs");
+			newUrl.setPath(path);
+			qCDebug(logQsIntercept) << "Rewrote file intercept" << url << "to" << newUrl;
 			return newUrl;
 		}
 	}
