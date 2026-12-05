@@ -1,6 +1,7 @@
 #include "connection.hpp"
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <utility>
 
 #include <qbytearrayview.h>
@@ -186,25 +187,45 @@ void HyprlandIpc::makeRequest(
 	auto* requestSocket = new QLocalSocket(this);
 	qCDebug(logHyprlandIpc) << "Making request:" << request;
 
-	auto connectedCallback = [this, request, requestSocket, callback]() {
-		auto responseCallback = [requestSocket, callback]() {
-			auto response = requestSocket->readAll();
-			callback(true, std::move(response));
-			delete requestSocket;
-		};
+	auto response = std::make_shared<QByteArray>();
+	auto finished = std::make_shared<bool>(false);
 
-		QObject::connect(requestSocket, &QLocalSocket::readyRead, this, responseCallback);
+	auto finish = [this, requestSocket, callback, response, finished](bool ok) {
+		if (*finished) return;
+		*finished = true;
+		QObject::disconnect(requestSocket, nullptr, this, nullptr);
+		requestSocket->deleteLater();
+		callback(ok, ok ? std::move(*response) : QByteArray{});
+	};
+
+	auto connectedCallback = [this, request, requestSocket, response, finish]() {
+		QObject::connect(requestSocket, &QLocalSocket::readyRead, this, [requestSocket, response]() {
+			response->append(requestSocket->readAll());
+		});
+
+		QObject::connect(
+		    requestSocket,
+		    &QLocalSocket::readChannelFinished,
+		    this,
+		    [requestSocket, response, finish]() {
+			    response->append(requestSocket->readAll());
+			    finish(true);
+		    }
+		);
 
 		requestSocket->write(request);
 		requestSocket->flush();
 	};
 
 	auto errorCallback =
-	    [this, requestSocket, request, callback](QLocalSocket::LocalSocketError error) {
+	    [requestSocket, request, response, finish](QLocalSocket::LocalSocketError error) {
+		    if (error == QLocalSocket::PeerClosedError) {
+			    response->append(requestSocket->readAll());
+			    finish(true);
+			    return;
+		    }
 		    qCWarning(logHyprlandIpc) << "Error making request:" << error << "request:" << request;
-		    QObject::disconnect(requestSocket, nullptr, this, nullptr);
-		    requestSocket->deleteLater();
-		    callback(false, {});
+		    finish(false);
 	    };
 
 	QObject::connect(requestSocket, &QLocalSocket::connected, this, connectedCallback);
