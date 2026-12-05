@@ -230,16 +230,16 @@ int launch(const LaunchArgs& args, char** argv) {
 		}
 	}
 
-	// The qml engine currently refuses to cache non file (qsintercept) paths.
-
-	// if (auto* cacheDir = QsPaths::instance()->cacheDir()) {
-	// 	auto qmlCacheDir = cacheDir->filePath("qml-engine-cache");
-	// 	qputenv("QML_DISK_CACHE_PATH", qmlCacheDir.toLocal8Bit());
-	//
-	// 	if (!qEnvironmentVariableIsSet("QML_DISK_CACHE")) {
-	// 		qputenv("QML_DISK_CACHE", "aot,qmlc");
-	// 	}
-	// }
+	if (!qEnvironmentVariableIsSet("QML_DISK_CACHE")) {
+		auto qmlCacheDir = QsPaths::instance()->shellCacheDir().filePath("qml-engine-cache");
+		if (!qmlCacheDir.isEmpty()) {
+			QDir().mkpath(qmlCacheDir);
+			if (!qEnvironmentVariableIsSet("QML_DISK_CACHE_PATH")) {
+				qputenv("QML_DISK_CACHE_PATH", qmlCacheDir.toLocal8Bit());
+			}
+			qputenv("QML_DISK_CACHE", "aot,qmlc");
+		}
+	}
 
 	// While the simple animation driver can lead to better animations in some cases,
 	// it also can cause excessive repainting at excessively high framerates which can

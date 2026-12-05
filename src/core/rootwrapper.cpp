@@ -99,8 +99,12 @@ void RootWrapper::reloadGraph(bool hard) {
 	generation->wrapper = this;
 
 	QUrl url;
-	url.setScheme("qs");
-	url.setPath("@/qs/" % rootFile.fileName());
+	if (!generation->scanner.fileIntercepts.contains(this->rootPath)) {
+		url = QUrl::fromLocalFile(this->rootPath);
+	} else {
+		url.setScheme("qs");
+		url.setPath("@/qs/" % rootFile.fileName());
+	}
 	auto component = QQmlComponent(generation->engine, url);
 
 	if (!component.isReady()) {
