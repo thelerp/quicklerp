@@ -1,9 +1,13 @@
 #include "view.hpp"
+#include <algorithm>
+#include <cmath>
 
+#include <qmetaobject.h>
 #include <qnamespace.h>
 #include <qobject.h>
 #include <qqmlinfo.h>
 #include <qquickitem.h>
+#include <qquickwindow.h>
 #include <qsize.h>
 #include <qtmetamacros.h>
 
@@ -14,6 +18,14 @@
 namespace qs::wayland::screencopy {
 
 ScreencopyView::ScreencopyView(QQuickItem* parent): QQuickItem(parent) {
+	this->mCaptureTimer.setSingleShot(true);
+	QObject::connect(&this->mCaptureTimer, &QTimer::timeout, this, [this]() {
+		if (this->mLive && this->context && this->shouldCapture()) {
+			this->mLastCapture.restart();
+			this->context->captureFrame();
+		}
+	});
+
 	this->bImplicitSize.setBinding([this] {
 		auto constraint = this->bConstraintSize.value();
 		auto size = this->bSourceSize.value().toSizeF();
@@ -67,12 +79,59 @@ void ScreencopyView::setPaintCursors(bool paintCursors) {
 void ScreencopyView::setLive(bool live) {
 	if (live == this->mLive) return;
 
-	if (live && !this->mLive && this->context) {
-		this->context->captureFrame();
+	this->mLive = live;
+	if (!live) {
+		this->mCaptureTimer.stop();
+	} else if (this->context && this->shouldCapture()) {
+		this->scheduleNextCapture();
 	}
 
-	this->mLive = live;
 	emit this->liveChanged();
+}
+
+void ScreencopyView::setMaxFps(qreal maxFps) {
+	if (maxFps < 0.0) maxFps = 0.0;
+	if (qFuzzyCompare(1.0 + maxFps, 1.0 + this->mMaxFps)) return;
+	this->mMaxFps = maxFps;
+	if (this->mLive && this->context && this->shouldCapture()) {
+		this->scheduleNextCapture();
+	}
+	emit this->maxFpsChanged();
+}
+
+bool ScreencopyView::shouldCapture() const {
+	if (!this->isVisible()) return false;
+	if (auto* win = this->window(); win && !win->isExposed()) return false;
+	return true;
+}
+
+void ScreencopyView::scheduleNextCapture() {
+	if (!this->mLive || !this->context || !this->shouldCapture()) return;
+	if (this->mMaxFps <= 0.0) {
+		this->context->captureFrame();
+		return;
+	}
+
+	const auto minIntervalMs = std::max<qint64>(1, std::llround(1000.0 / this->mMaxFps));
+	if (!this->mLastCapture.isValid() || this->mLastCapture.elapsed() >= minIntervalMs) {
+		this->mCaptureTimer.stop();
+		this->mLastCapture.restart();
+		this->context->captureFrame();
+	} else if (!this->mCaptureTimer.isActive()) {
+		const auto waitMs = std::max<qint64>(1, minIntervalMs - this->mLastCapture.elapsed());
+		this->mCaptureTimer.start(static_cast<int>(waitMs));
+	}
+}
+
+void ScreencopyView::itemChange(ItemChange change, const ItemChangeData& value) {
+	this->QQuickItem::itemChange(change, value);
+	if (change == ItemVisibleHasChanged) {
+		if (!value.boolValue) {
+			this->mCaptureTimer.stop();
+		} else if (this->mLive && this->context && this->shouldCapture()) {
+			this->scheduleNextCapture();
+		}
+	}
 }
 
 void ScreencopyView::createContext() {
@@ -105,6 +164,7 @@ void ScreencopyView::createContext() {
 
 void ScreencopyView::destroyContext(bool update) {
 	auto hadContext = this->context != nullptr;
+	this->mCaptureTimer.stop();
 	delete this->context;
 	this->context = nullptr;
 	this->bHasContent = false;
@@ -171,7 +231,17 @@ QSGNode* ScreencopyView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 	node->setRect(this->boundingRect());
 	node->setFiltering(QSGTexture::Linear); // NOLINT (misc-include-cleaner)
 
-	if (this->mLive) this->context->captureFrame();
+	if (this->mLive && this->shouldCapture()) {
+		if (this->mMaxFps <= 0.0) {
+			this->context->captureFrame();
+		} else {
+			QMetaObject::invokeMethod(
+			    this,
+			    &ScreencopyView::scheduleNextCapture,
+			    Qt::QueuedConnection
+			);
+		}
+	}
 	return node;
 }
 
