@@ -122,6 +122,8 @@ class LazyLoader: public Reloadable {
 	Q_PROPERTY(QQmlComponent* component READ component WRITE setComponent NOTIFY componentChanged);
 	/// The URI to load the component from. Mutually exclusive to @@component.
 	Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged);
+	/// Initial properties applied when instantiating from @@source or @@component.
+	Q_PROPERTY(QVariantMap initialProperties READ initialProperties WRITE setInitialProperties NOTIFY initialPropertiesChanged);
 	Q_CLASSINFO("DefaultProperty", "component");
 	QML_ELEMENT;
 
@@ -144,12 +146,16 @@ public:
 	[[nodiscard]] QString source() const;
 	void setSource(QString source);
 
+	[[nodiscard]] QVariantMap initialProperties() const { return this->mInitialProperties; }
+	void setInitialProperties(QVariantMap props);
+
 signals:
 	void activeChanged();
 	void loadingChanged();
 	void itemChanged();
 	void sourceChanged();
 	void componentChanged();
+	void initialPropertiesChanged();
 
 private slots:
 	void onIncubationCompleted();
@@ -164,6 +170,7 @@ private:
 	bool targetActive = false;
 	QObject* mItem = nullptr;
 	QString mSource;
+	QVariantMap mInitialProperties;
 	QQmlComponent* mComponent = nullptr;
 	QsQmlIncubator* incubator = nullptr;
 	bool cleanupComponent = false;
