@@ -24,6 +24,10 @@
 #include "../core/plugin.hpp"
 #include "../core/qmlglobal.hpp"
 #include "../core/rootwrapper.hpp"
+
+namespace qs::core {
+void maybeInstallSharedRenderLoop();
+}
 #include "../ipc/ipc.hpp"
 #include "build.hpp"
 #include "launch_p.hpp"
@@ -280,6 +284,10 @@ int launch(const LaunchArgs& args, char** argv) {
 	QGuiApplication::setDesktopFileName(appId);
 	QGuiApplication::setDesktopSettingsAware(pragmas.desktopSettingsAware);
 
+	if (const auto pluginRoot = qEnvironmentVariable("QS_QT_PLUGIN_ROOT"); !pluginRoot.isEmpty()) {
+		QCoreApplication::setLibraryPaths({pluginRoot});
+	}
+
 	QGuiApplication* app = nullptr;
 	auto qArgC = 0;
 
@@ -288,6 +296,8 @@ int launch(const LaunchArgs& args, char** argv) {
 	} else {
 		app = new QGuiApplication(qArgC, argv);
 	}
+
+	qs::core::maybeInstallSharedRenderLoop();
 
 	LogManager::initThreadLogging();
 	LogManager::initFs();

@@ -123,8 +123,10 @@ void ProxyWindowBase::ensureQWindow() {
 		if (useStencil && format.stencilBufferSize() == -1) format.setStencilBufferSize(8);
 		else if (!useStencil) format.setStencilBufferSize(0);
 
-		auto opaque = this->qsSurfaceFormat.opaqueModified ? this->qsSurfaceFormat.opaque
-		                                                   : this->mColor.alpha() >= 255;
+		static const auto sharedRhi = qEnvironmentVariableIntValue("QS_SHARED_RHI") == 1;
+		auto opaque = !sharedRhi
+		           && (this->qsSurfaceFormat.opaqueModified ? this->qsSurfaceFormat.opaque
+		                                                    : this->mColor.alpha() >= 255);
 
 		format.setOption(QSurfaceFormat::ResetNotification);
 
@@ -132,7 +134,7 @@ void ProxyWindowBase::ensureQWindow() {
 		else format.setAlphaBufferSize(8);
 
 		if (enableDebug) format.setOption(QSurfaceFormat::DebugContext);
-		if (disableVSync) format.setSwapInterval(0);
+		if (disableVSync || sharedRhi) format.setSwapInterval(0);
 
 		format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
 		format.setRedBufferSize(8);

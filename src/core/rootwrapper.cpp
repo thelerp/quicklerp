@@ -19,6 +19,7 @@
 #include "instanceinfo.hpp"
 #include "qmlglobal.hpp"
 #include "scan.hpp"
+#include "shared_render_loop.hpp"
 #include "toolsupport.hpp"
 
 RootWrapper::RootWrapper(QString rootPath, QString shellId)
@@ -177,6 +178,15 @@ void RootWrapper::reloadGraph(bool hard) {
 	this->generation = generation;
 
 	qInfo() << "Configuration Loaded";
+	if (qEnvironmentVariableIntValue("QS_NO_WATCH") == 1) {
+		this->generation->scanner.fileHashes.clear();
+		this->generation->scanner.fileHashes.squeeze();
+		this->generation->scanner.scannedFiles.clear();
+		this->generation->scanner.scannedFiles.squeeze();
+		this->generation->scanner.scannedDirs.clear();
+		this->generation->scanner.scannedDirs.squeeze();
+	}
+	qs::core::scheduleMemoryTrim(this->generation->engine, 6000);
 
 	QObject::connect(this->generation, &QObject::destroyed, this, &RootWrapper::generationDestroyed);
 	QObject::connect(
