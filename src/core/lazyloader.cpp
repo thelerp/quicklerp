@@ -85,6 +85,10 @@ void LazyLoader::setActive(bool active) {
 		}
 	} else if (this->isActive()) {
 		this->setItem(nullptr);
+		if (this->cleanupComponent && this->mComponent != nullptr) {
+			delete this->mComponent;
+			this->mComponent = nullptr;
+		}
 	}
 }
 
@@ -135,12 +139,33 @@ void LazyLoader::setSource(QString source) {
 
 	this->mSource = std::move(source);
 	delete this->mComponent;
+	this->mComponent = nullptr;
 
-	if (!this->mSource.isEmpty()) {
-		auto* context = QQmlEngine::contextForObject(this);
+	emit this->sourceChanged();
+
+	if (this->targetActive || this->targetLoading) {
+		this->incubateIfReady();
+	}
+}
+
+void LazyLoader::setInitialProperties(QVariantMap props) {
+	if (props == this->mInitialProperties) return;
+	this->mInitialProperties = std::move(props);
+	emit this->initialPropertiesChanged();
+}
+
+void LazyLoader::incubateIfReady(bool overrideReloadCheck) {
+	if (!(this->reloadComplete || overrideReloadCheck) || !(this->targetLoading || this->targetActive)
+	    || this->incubator != nullptr)
+	{
+		return;
+	}
+
+	auto* parentCtx = QQmlEngine::contextForObject(this);
+	if (this->mComponent == nullptr && this->cleanupComponent && !this->mSource.isEmpty()) {
 		this->mComponent = new QQmlComponent(
-		    context == nullptr ? nullptr : context->engine(),
-		    context == nullptr ? this->mSource : context->resolvedUrl(this->mSource)
+		    parentCtx == nullptr ? nullptr : parentCtx->engine(),
+		    parentCtx == nullptr ? this->mSource : parentCtx->resolvedUrl(this->mSource)
 		);
 
 		if (this->mComponent->isError()) {
@@ -148,17 +173,9 @@ void LazyLoader::setSource(QString source) {
 			delete this->mComponent;
 			this->mComponent = nullptr;
 		}
-	} else {
-		this->mComponent = nullptr;
 	}
 
-	emit this->sourceChanged();
-}
-
-void LazyLoader::incubateIfReady(bool overrideReloadCheck) {
-	if (!(this->reloadComplete || overrideReloadCheck) || !(this->targetLoading || this->targetActive)
-	    || this->mComponent == nullptr || this->incubator != nullptr)
-	{
+	if (this->mComponent == nullptr) {
 		return;
 	}
 
@@ -166,6 +183,9 @@ void LazyLoader::incubateIfReady(bool overrideReloadCheck) {
 	    this->targetActive ? QQmlIncubator::Synchronous : QQmlIncubator::Asynchronous,
 	    this
 	);
+	if (!this->mInitialProperties.isEmpty()) {
+		this->incubator->setInitialProperties(this->mInitialProperties);
+	}
 
 	// clang-format off
 	QObject::connect(this->incubator, &QsQmlIncubator::completed, this, &LazyLoader::onIncubationCompleted);
@@ -174,7 +194,8 @@ void LazyLoader::incubateIfReady(bool overrideReloadCheck) {
 
 	emit this->loadingChanged();
 
-	this->mComponent->create(*this->incubator, QQmlEngine::contextForObject(this->mComponent));
+	auto* createCtx = QQmlEngine::contextForObject(this->mComponent);
+	this->mComponent->create(*this->incubator, createCtx ? createCtx : parentCtx);
 }
 
 void LazyLoader::onIncubationCompleted() {
