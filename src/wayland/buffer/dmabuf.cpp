@@ -1323,11 +1323,15 @@ WlDmaBufferVulkanQSGTexture::~WlDmaBufferVulkanQSGTexture() {
 }
 
 WlDmaBufferQSGTexture::~WlDmaBufferQSGTexture() {
-	auto* context = QOpenGLContext::currentContext();
-	auto* display = context->nativeInterface<QNativeInterface::QEGLContext>()->display();
-
-	if (this->glTexture) glDeleteTextures(1, &this->glTexture);
-	if (this->eglImage) eglDestroyImage(display, this->eglImage);
+	if (auto* context = QOpenGLContext::currentContext()) {
+		if (auto* eglCtx = context->nativeInterface<QNativeInterface::QEGLContext>()) {
+			auto* display = eglCtx->display();
+			if (this->glTexture) glDeleteTextures(1, &this->glTexture);
+			if (this->eglImage && display) eglDestroyImage(display, this->eglImage);
+		}
+	} else {
+		qCWarning(logDmabuf) << "WlDmaBufferQSGTexture destroyed without current GL context!";
+	}
 	delete this->qsgTexture;
 
 	qCDebug(logDmabuf) << "WlDmaBufferQSGTexture" << this << "destroyed.";
