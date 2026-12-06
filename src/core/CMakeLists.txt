@@ -16,6 +16,7 @@ qt_add_library(quickshell-core STATIC
 	scanenv.cpp
 	qsintercept.cpp
 	incubator.cpp
+	shared_render_loop.cpp
 	lazyloader.cpp
 	easingcurve.cpp
 	iconimageprovider.cpp
