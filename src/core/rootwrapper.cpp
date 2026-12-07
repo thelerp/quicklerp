@@ -62,7 +62,9 @@ void RootWrapper::reloadGraph(bool hard) {
 	scanner.scanQmlRoot(this->rootPath);
 
 	qs::core::QmlToolingSupport::updateTooling(rootPath, scanner);
-	this->configDirWatcher.addPath(rootPath.path());
+	if (QuickshellSettings::instance()->watchFiles()) {
+		this->configDirWatcher.addPath(rootPath.path());
+	}
 
 	// todo: move into EngineGeneration
 	if (this->generation != nullptr) {
@@ -127,7 +129,9 @@ void RootWrapper::reloadGraph(bool hard) {
 		generation->destroy();
 
 		if (this->generation != nullptr) {
-			if (this->generation->setExtraWatchedFiles(newFiles)) {
+			if (QuickshellSettings::instance()->watchFiles()
+			    && this->generation->setExtraWatchedFiles(newFiles))
+			{
 				qInfo() << "Watching additional files picked up in reload for changes...";
 			}
 

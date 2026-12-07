@@ -64,7 +64,8 @@ void QuickshellSettings::setWorkingDirectory(QString workingDirectory) { // NOLI
 }
 
 bool QuickshellSettings::watchFiles() const {
-	return this->mWatchFiles && qEnvironmentVariableIsEmpty("QS_DISABLE_FILE_WATCHER");
+	return this->mWatchFiles && qEnvironmentVariableIsEmpty("QS_DISABLE_FILE_WATCHER")
+	    && qEnvironmentVariableIntValue("QS_NO_WATCH") != 1;
 }
 
 void QuickshellSettings::setWatchFiles(bool watchFiles) {

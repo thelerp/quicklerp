@@ -352,9 +352,11 @@ bool LinuxDmabufManager::initRenderFormatsGl(QQuickWindow* window) {
 	    eglProc<PFNEGLQUERYDMABUFFORMATSEXTPROC>("eglQueryDmaBufFormatsEXT");
 	static auto* eglQueryDmaBufModifiersEXT =
 	    eglProc<PFNEGLQUERYDMABUFMODIFIERSEXTPROC>("eglQueryDmaBufModifiersEXT");
+	static auto* glEGLImageTargetTexture2DOES =
+	    eglProc<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>("glEGLImageTargetTexture2DOES");
 
 	if (!eglQueryDisplayAttribEXT || !eglQueryDeviceStringEXT || !eglQueryDmaBufFormatsEXT
-	    || !eglQueryDmaBufModifiersEXT)
+	    || !eglQueryDmaBufModifiersEXT || !glEGLImageTargetTexture2DOES)
 	{
 		return false;
 	}
@@ -885,30 +887,33 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTexture(QQuickWindow* window) const {
 }
 
 WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const {
-	static auto* glEGLImageTargetTexture2DOES = []() {
-		auto* fn = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
-		    eglGetProcAddress("glEGLImageTargetTexture2DOES")
-		);
+	static auto* glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+	    eglGetProcAddress("glEGLImageTargetTexture2DOES")
+	);
 
-		if (!fn) {
-			qCFatal(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: "
-			                      "glEGLImageTargetTexture2DOES is missing.";
-		}
-
-		return fn;
-	}();
+	if (!glEGLImageTargetTexture2DOES) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: "
+		                        "glEGLImageTargetTexture2DOES is missing.";
+		return nullptr;
+	}
 
 	auto* context = QOpenGLContext::currentContext();
 	if (!context) {
-		qCFatal(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No GL context.";
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No GL context.";
+		return nullptr;
 	}
 
 	auto* qEglContext = context->nativeInterface<QNativeInterface::QEGLContext>();
 	if (!qEglContext) {
-		qCFatal(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL context.";
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL context.";
+		return nullptr;
 	}
 
 	auto* display = qEglContext->display();
+	if (!display || display == EGL_NO_DISPLAY) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL display.";
+		return nullptr;
+	}
 
 	// Ref https://github.com/hyprwm/hyprlock/blob/da1d076d849fc0f298c1d287bddd04802bf7d0f9/src/renderer/Screencopy.cpp#L194
 	struct AttribNameSet {
@@ -959,8 +964,9 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const 
 	// clang-format on
 
 	if (this->planeCount > 4) {
-		qFatal(logDmabuf) << "Could not create EGL attrib array with more than 4 planes. Count:"
-		                  << this->planeCount;
+		qCWarning(logDmabuf) << "Could not create EGL attrib array with more than 4 planes. Count:"
+		                     << this->planeCount;
+		return nullptr;
 	}
 
 	for (auto i = 0; i != this->planeCount; i++) {
@@ -991,7 +997,7 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const 
 	    eglCreateImage(display, EGL_NO_CONTEXT, EGL_LINUX_DMA_BUF_EXT, nullptr, attribs.data());
 
 	if (eglImage == EGL_NO_IMAGE) {
-		qFatal() << "Failed to create egl image" << eglGetError();
+		qCWarning(logDmabuf) << "Failed to create EGL image, error:" << Qt::hex << eglGetError();
 		return nullptr;
 	}
 
@@ -1010,7 +1016,14 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const 
 	    QSize(static_cast<int>(this->width), static_cast<int>(this->height))
 	);
 
-	auto* tex = new WlDmaBufferQSGTexture(eglImage, glTexture, qsgTexture);
+	if (!qsgTexture) {
+		qCWarning(logDmabuf) << "Failed to wrap native GL texture into QSGTexture.";
+		if (glTexture) glDeleteTextures(1, &glTexture);
+		eglDestroyImage(display, eglImage);
+		return nullptr;
+	}
+
+	auto* tex = new WlDmaBufferQSGTexture(display, eglImage, glTexture, qsgTexture);
 	qCDebug(logDmabuf) << "Created WlDmaBufferQSGTexture" << tex << "from" << this;
 	return tex;
 }
@@ -1323,16 +1336,30 @@ WlDmaBufferVulkanQSGTexture::~WlDmaBufferVulkanQSGTexture() {
 }
 
 WlDmaBufferQSGTexture::~WlDmaBufferQSGTexture() {
-	if (auto* context = QOpenGLContext::currentContext()) {
-		if (auto* eglCtx = context->nativeInterface<QNativeInterface::QEGLContext>()) {
-			auto* display = eglCtx->display();
-			if (this->glTexture) glDeleteTextures(1, &this->glTexture);
-			if (this->eglImage && display) eglDestroyImage(display, this->eglImage);
-		}
-	} else {
-		qCWarning(logDmabuf) << "WlDmaBufferQSGTexture destroyed without current GL context!";
-	}
 	delete this->qsgTexture;
+	this->qsgTexture = nullptr;
+
+	EGLDisplay display = this->eglDisplay;
+	if (auto* context = QOpenGLContext::currentContext()) {
+		if (display == EGL_NO_DISPLAY) {
+			if (auto* eglCtx = context->nativeInterface<QNativeInterface::QEGLContext>()) {
+				display = eglCtx->display();
+			}
+		}
+		if (this->glTexture) {
+			glDeleteTextures(1, &this->glTexture);
+			this->glTexture = 0;
+		}
+	} else if (this->glTexture) {
+		qCWarning(logDmabuf) << "WlDmaBufferQSGTexture destroyed without current GL context; "
+		                        "cannot delete GL texture"
+		                     << this->glTexture;
+	}
+
+	if (this->eglImage != EGL_NO_IMAGE && display != EGL_NO_DISPLAY) {
+		eglDestroyImage(display, this->eglImage);
+		this->eglImage = EGL_NO_IMAGE;
+	}
 
 	qCDebug(logDmabuf) << "WlDmaBufferQSGTexture" << this << "destroyed.";
 }

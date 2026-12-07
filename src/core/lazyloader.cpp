@@ -62,29 +62,58 @@ void LazyLoader::setLoading(bool loading) {
 
 	if (loading) {
 		this->incubateIfReady();
-	} else if (this->mItem != nullptr) {
-		this->mItem->deleteLater();
-		this->mItem = nullptr;
-	} else if (this->incubator != nullptr) {
-		delete this->incubator;
-		this->incubator = nullptr;
+	} else {
+		if (this->incubator != nullptr) {
+			QObject::disconnect(this->incubator, nullptr, this, nullptr);
+			this->incubator->clear();
+			delete this->incubator;
+			this->incubator = nullptr;
+			if (this->cleanupComponent && this->mComponent != nullptr) {
+				delete this->mComponent;
+				this->mComponent = nullptr;
+			}
+			emit this->loadingChanged();
+		} else if (this->cleanupComponent && this->mComponent != nullptr) {
+			delete this->mComponent;
+			this->mComponent = nullptr;
+		}
 	}
 }
 
 bool LazyLoader::isActive() const { return this->mItem != nullptr; }
 
 void LazyLoader::setActive(bool active) {
-	if (active == this->targetActive) return;
-	this->targetActive = active;
-
 	if (active) {
+		if (this->targetActive) return;
+		this->targetActive = true;
+
 		if (this->isLoading()) {
 			this->incubator->forceCompletion();
 		} else if (!this->isActive()) {
 			this->incubateIfReady();
 		}
-	} else if (this->isActive()) {
-		this->setItem(nullptr);
+	} else {
+		const bool wasActive = this->targetActive || this->isActive();
+		const bool wasLoading = this->targetLoading || this->isLoading();
+		if (!wasActive && !wasLoading) return;
+
+		this->targetActive = false;
+
+		if (this->isActive()) {
+			this->setItem(nullptr);
+		}
+
+		if (wasLoading) {
+			this->targetLoading = false;
+			if (this->incubator != nullptr) {
+				QObject::disconnect(this->incubator, nullptr, this, nullptr);
+				this->incubator->clear();
+				delete this->incubator;
+				this->incubator = nullptr;
+				emit this->loadingChanged();
+			}
+		}
+
 		if (this->cleanupComponent && this->mComponent != nullptr) {
 			delete this->mComponent;
 			this->mComponent = nullptr;
@@ -215,7 +244,14 @@ void LazyLoader::onIncubationFailed() {
 		qWarning() << error;
 	}
 
-	delete this->incubator;
+	QObject::disconnect(this->incubator, nullptr, this, nullptr);
+	this->incubator->deleteLater();
+	this->incubator = nullptr;
 	this->targetLoading = false;
+	this->targetActive = false;
+	if (this->cleanupComponent && this->mComponent != nullptr) {
+		delete this->mComponent;
+		this->mComponent = nullptr;
+	}
 	emit this->loadingChanged();
 }

@@ -2,9 +2,11 @@
 
 #include <qelapsedtimer.h>
 #include <qobject.h>
+#include <qpointer.h>
 #include <qproperty.h>
 #include <qqmlintegration.h>
 #include <qquickitem.h>
+#include <qquickwindow.h>
 #include <qsgnode.h>
 #include <qtimer.h>
 #include <qtmetamacros.h>
@@ -47,6 +49,7 @@ class ScreencopyView: public QQuickItem {
 
 public:
 	explicit ScreencopyView(QQuickItem* parent = nullptr);
+	~ScreencopyView() override;
 
 	void componentComplete() override;
 
@@ -82,6 +85,7 @@ signals:
 	void constraintSizeChanged();
 
 protected:
+	bool eventFilter(QObject* watched, QEvent* event) override;
 	void itemChange(ItemChange change, const ItemChangeData& value) override;
 	QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
 
@@ -90,8 +94,10 @@ private slots:
 	void onFrameCaptured();
 	void destroyContextWithUpdate() { this->destroyContext(); }
 	void onBuffersReady();
+	void onVisibilityOrExposeChanged();
 
 private:
+	void attachWindow(QQuickWindow* win);
 	void destroyContext(bool update = true);
 	void createContext();
 	void updateImplicitSize();
@@ -111,6 +117,7 @@ private:
 	qreal mMaxFps = 0.0;
 	QElapsedTimer mLastCapture;
 	QTimer mCaptureTimer;
+	QPointer<QQuickWindow> mConnectedWindow;
 	ScreencopyContext* context = nullptr;
 	bool completed = false;
 };

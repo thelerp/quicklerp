@@ -31,7 +31,7 @@ class WlBufferQSGDisplayNode: public QSGTransformNode {
 public:
 	explicit WlBufferQSGDisplayNode(QQuickWindow* window);
 
-	void syncSwapchain(const WlBufferSwapchain& swapchain);
+	bool syncSwapchain(const WlBufferSwapchain& swapchain);
 	void setRect(const QRectF& rect);
 	void setFiltering(QSGTexture::Filtering filtering);
 

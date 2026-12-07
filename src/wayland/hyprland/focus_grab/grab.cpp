@@ -57,8 +57,10 @@ void FocusGrab::removeWindow(QWindow* window) {
 
 	if (auto* waylandWindow = dynamic_cast<QWaylandWindow*>(window->handle())) {
 		this->pendingAdditions.removeAll(waylandWindow);
-		this->remove_surface(waylandWindow->surface());
-		this->commitRequired = true;
+		if (waylandWindow->surface()) {
+			this->remove_surface(waylandWindow->surface());
+			this->commitRequired = true;
+		}
 	}
 }
 
