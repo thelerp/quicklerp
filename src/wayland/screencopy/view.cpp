@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <qcoreevent.h>
 #include <qmetaobject.h>
 #include <qnamespace.h>
 #include <qobject.h>
@@ -40,7 +41,11 @@ ScreencopyView::ScreencopyView(QQuickItem* parent): QQuickItem(parent) {
 
 		return size;
 	});
+
+	this->attachWindow(this->window());
 }
+
+ScreencopyView::~ScreencopyView() { this->attachWindow(nullptr); }
 
 void ScreencopyView::setCaptureSource(QObject* captureSource) {
 	if (captureSource == this->mCaptureSource) return;
@@ -123,14 +128,66 @@ void ScreencopyView::scheduleNextCapture() {
 	}
 }
 
+void ScreencopyView::attachWindow(QQuickWindow* win) {
+	if (this->mConnectedWindow == win) return;
+
+	if (this->mConnectedWindow) {
+		QObject::disconnect(this->mConnectedWindow, nullptr, this, nullptr);
+		this->mConnectedWindow->removeEventFilter(this);
+	}
+
+	this->mConnectedWindow = win;
+
+	if (this->mConnectedWindow) {
+		QObject::connect(
+		    this->mConnectedWindow,
+		    &QWindow::visibleChanged,
+		    this,
+		    &ScreencopyView::onVisibilityOrExposeChanged
+		);
+		QObject::connect(
+		    this->mConnectedWindow,
+		    &QWindow::visibilityChanged,
+		    this,
+		    &ScreencopyView::onVisibilityOrExposeChanged
+		);
+		this->mConnectedWindow->installEventFilter(this);
+	}
+}
+
+void ScreencopyView::onVisibilityOrExposeChanged() {
+	if (!this->shouldCapture()) {
+		this->mCaptureTimer.stop();
+		return;
+	}
+
+	if (!this->context) return;
+
+	if (this->mLive) {
+		this->scheduleNextCapture();
+	} else if (!this->bHasContent) {
+		this->context->captureFrame();
+	}
+}
+
+bool ScreencopyView::eventFilter(QObject* watched, QEvent* event) {
+	if (watched == this->mConnectedWindow && event->type() == QEvent::Expose) {
+		QMetaObject::invokeMethod(
+		    this,
+		    &ScreencopyView::onVisibilityOrExposeChanged,
+		    Qt::QueuedConnection
+		);
+	}
+	return this->QQuickItem::eventFilter(watched, event);
+}
+
 void ScreencopyView::itemChange(ItemChange change, const ItemChangeData& value) {
 	this->QQuickItem::itemChange(change, value);
 	if (change == ItemVisibleHasChanged) {
-		if (!value.boolValue) {
-			this->mCaptureTimer.stop();
-		} else if (this->mLive && this->context && this->shouldCapture()) {
-			this->scheduleNextCapture();
-		}
+		this->onVisibilityOrExposeChanged();
+	} else if (change == ItemSceneChange) {
+		this->attachWindow(value.window);
+		this->onVisibilityOrExposeChanged();
 	}
 }
 
@@ -159,7 +216,13 @@ void ScreencopyView::createContext() {
 	    &ScreencopyView::onFrameCaptured
 	);
 
-	this->context->captureFrame();
+	if (this->shouldCapture()) {
+		if (this->mLive) {
+			this->scheduleNextCapture();
+		} else {
+			this->context->captureFrame();
+		}
+	}
 }
 
 void ScreencopyView::destroyContext(bool update) {
@@ -227,20 +290,22 @@ QSGNode* ScreencopyView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 	}
 
 	auto& swapchain = this->context->swapchain();
-	node->syncSwapchain(swapchain);
-	node->setRect(this->boundingRect());
-	node->setFiltering(QSGTexture::Linear); // NOLINT (misc-include-cleaner)
+	if (!node->syncSwapchain(swapchain)) {
+		delete node;
+		node = nullptr;
+	} else {
+		node->setRect(this->boundingRect());
+		node->setFiltering(QSGTexture::Linear); // NOLINT (misc-include-cleaner)
+	}
 
-	if (this->mLive && this->shouldCapture()) {
-		if (this->mMaxFps <= 0.0) {
-			this->context->captureFrame();
-		} else {
-			QMetaObject::invokeMethod(
-			    this,
-			    &ScreencopyView::scheduleNextCapture,
-			    Qt::QueuedConnection
-			);
-		}
+	// updatePaintNode() runs on the scene graph render thread; always dispatch
+	// Wayland screencopy protocol calls back to the GUI thread.
+	if (this->mLive) {
+		QMetaObject::invokeMethod(
+		    this,
+		    &ScreencopyView::scheduleNextCapture,
+		    Qt::QueuedConnection
+		);
 	}
 	return node;
 }

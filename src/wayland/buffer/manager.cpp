@@ -178,24 +178,34 @@ void WlBufferQSGDisplayNode::setFiltering(QSGTexture::Filtering filtering) {
 	this->imageNode->setFiltering(filtering);
 }
 
-void WlBufferQSGDisplayNode::syncSwapchain(const WlBufferSwapchain& swapchain) {
+bool WlBufferQSGDisplayNode::syncSwapchain(const WlBufferSwapchain& swapchain) {
 	auto* buffer = swapchain.frontbuffer();
+	if (!buffer) return this->imageNode->texture() != nullptr;
+
 	auto& texture = swapchain.presentSecondBuffer ? this->buffer2 : this->buffer1;
 
-	if (swapchain.presentSecondBuffer == this->presentSecondBuffer && texture.first == buffer) {
-		return;
+	if (swapchain.presentSecondBuffer == this->presentSecondBuffer && texture.first == buffer
+	    && texture.second != nullptr)
+	{
+		return this->imageNode->texture() != nullptr;
+	}
+
+	if (texture.first == buffer && texture.second != nullptr) {
+		texture.second->sync(texture.first, this->window);
+	} else {
+		auto* created = buffer->createQsgTexture(this->window);
+		if (!created) {
+			texture.first = nullptr;
+			texture.second.reset();
+			return this->imageNode->texture() != nullptr;
+		}
+		texture.first = buffer;
+		texture.second.reset(created);
 	}
 
 	this->presentSecondBuffer = swapchain.presentSecondBuffer;
-
-	if (texture.first == buffer) {
-		texture.second->sync(texture.first, this->window);
-	} else {
-		texture.first = buffer;
-		texture.second.reset(buffer->createQsgTexture(this->window));
-	}
-
 	this->imageNode->setTexture(texture.second->texture());
+	return this->imageNode->texture() != nullptr;
 }
 
 } // namespace qs::wayland::buffer

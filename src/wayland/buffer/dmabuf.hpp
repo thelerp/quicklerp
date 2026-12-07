@@ -94,14 +94,21 @@ public:
 	[[nodiscard]] QSGTexture* texture() const override { return this->qsgTexture; }
 
 private:
-	WlDmaBufferQSGTexture(EGLImage eglImage, GLuint glTexture, QSGTexture* qsgTexture)
-	    : eglImage(eglImage)
+	WlDmaBufferQSGTexture(
+	    EGLDisplay eglDisplay,
+	    EGLImage eglImage,
+	    GLuint glTexture,
+	    QSGTexture* qsgTexture
+	)
+	    : eglDisplay(eglDisplay)
+	    , eglImage(eglImage)
 	    , glTexture(glTexture)
 	    , qsgTexture(qsgTexture) {}
 
-	EGLImage eglImage;
-	GLuint glTexture;
-	QSGTexture* qsgTexture;
+	EGLDisplay eglDisplay = EGL_NO_DISPLAY;
+	EGLImage eglImage = EGL_NO_IMAGE;
+	GLuint glTexture = 0;
+	QSGTexture* qsgTexture = nullptr;
 
 	friend class WlDmaBuffer;
 };

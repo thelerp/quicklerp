@@ -5,7 +5,6 @@ qt_add_library(quickshell-core STATIC
 	variants.cpp
 	rootwrapper.cpp
 	reload.cpp
-	rootwrapper.cpp
 	qmlglobal.cpp
 	qmlscreen.cpp
 	region.cpp

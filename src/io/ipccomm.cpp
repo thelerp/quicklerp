@@ -276,7 +276,7 @@ void StringPropReadCommand::exec(qs::ipc::IpcServerConnection* conn) const {
 		    .value = slot.toString(),
 		};
 	} else {
-		conn->respond(StringCallResponse(NoCurrentGeneration()));
+		conn->respond(StringPropReadResponse(NoCurrentGeneration()));
 	}
 }
 
