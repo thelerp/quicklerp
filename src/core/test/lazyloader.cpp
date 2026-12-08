@@ -122,6 +122,107 @@ void TestLazyLoader::incubationFailureNullsIncubator() { // NOLINT
 	QVERIFY(!loader.isActive());
 }
 
+void TestLazyLoader::reentrantDeactivateOnCompletion() { // NOLINT
+	QQmlEngine engine;
+	QQmlIncubationController controller;
+	engine.setIncubationController(&controller);
+
+	QQmlComponent comp(&engine);
+	comp.setData("import QtQuick; QtObject { property int v: 7 }", QUrl("qrc:/test_reentrant.qml"));
+	QVERIFY(comp.isReady());
+
+	// 1. Synchronous completion: activeChanged handler calls setActive(false) re-entrantly.
+	{
+		LazyLoader loader;
+		loader.setComponent(&comp);
+		loader.reload(nullptr);
+
+		int activatedCount = 0;
+		QObject::connect(&loader, &LazyLoader::activeChanged, &loader, [&]() {
+			if (loader.isActive()) {
+				++activatedCount;
+				QVERIFY(!loader.isLoading());
+				loader.setActive(false);
+			}
+		});
+
+		loader.setActive(true);
+		QCOMPARE(activatedCount, 1);
+		QVERIFY(!loader.isActive());
+		QVERIFY(!loader.isLoading());
+		QCOMPARE(loader.item(), nullptr);
+		QCoreApplication::processEvents();
+		QVERIFY(!loader.isActive());
+		QVERIFY(!loader.isLoading());
+	}
+
+	// 2. Asynchronous completion: itemChanged handler calls setActive(false) re-entrantly.
+	{
+		QQmlComponent asyncComp(&engine);
+		asyncComp.setData(
+		    "import QtQuick; Item { Repeater { model: 10; Item { width: 4; height: 4 } } }",
+		    QUrl("qrc:/test_reentrant_async.qml")
+		);
+		QVERIFY(asyncComp.isReady());
+
+		LazyLoader loader;
+		loader.setComponent(&asyncComp);
+		loader.reload(nullptr);
+
+		int itemReadyCount = 0;
+		QObject::connect(&loader, &LazyLoader::itemChanged, &loader, [&]() {
+			if (loader.isActive()) {
+				++itemReadyCount;
+				QVERIFY(!loader.isLoading());
+				loader.setActive(false);
+			}
+		});
+
+		loader.setActiveAsync(true);
+		QVERIFY(loader.isLoading());
+		controller.incubateFor(200);
+		QCoreApplication::processEvents();
+
+		QCOMPARE(itemReadyCount, 1);
+		QVERIFY(!loader.isActive());
+		QVERIFY(!loader.isLoading());
+		QCOMPARE(loader.item(), nullptr);
+	}
+
+	// 3. Re-entrant deactivate followed immediately by starting a new async load must not clobber it.
+	{
+		QQmlComponent asyncComp(&engine);
+		asyncComp.setData(
+		    "import QtQuick; Item { Repeater { model: 10; Item { width: 4; height: 4 } } }",
+		    QUrl("qrc:/test_reentrant_restart.qml")
+		);
+		QVERIFY(asyncComp.isReady());
+
+		LazyLoader loader;
+		loader.setComponent(&asyncComp);
+		loader.reload(nullptr);
+
+		bool restarted = false;
+		QObject::connect(&loader, &LazyLoader::activeChanged, &loader, [&]() {
+			if (loader.isActive() && !restarted) {
+				restarted = true;
+				loader.setActive(false);
+				loader.setLoading(true);
+			}
+		});
+
+		loader.setActive(true);
+		QVERIFY(restarted);
+		QVERIFY(loader.isLoading());
+		QVERIFY(!loader.isActive());
+
+		controller.incubateFor(200);
+		QCoreApplication::processEvents();
+		QVERIFY(loader.isActive());
+		QVERIFY(!loader.isLoading());
+	}
+}
+
 void TestLazyLoader::noWatchDisablesWatchFiles() { // NOLINT
 	const bool hadNoWatch = qEnvironmentVariableIsSet("QS_NO_WATCH");
 	const QByteArray oldNoWatch = qgetenv("QS_NO_WATCH");

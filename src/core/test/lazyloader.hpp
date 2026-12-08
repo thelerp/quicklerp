@@ -10,5 +10,6 @@ private slots:
 	void cancelActiveAsyncWhileLoading();
 	void cancelSetLoadingEmitsSignal();
 	void incubationFailureNullsIncubator();
+	void reentrantDeactivateOnCompletion();
 	void noWatchDisablesWatchFiles();
 };

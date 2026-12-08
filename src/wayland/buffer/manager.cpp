@@ -142,13 +142,43 @@ void WlBufferManagerPrivate::dmabufReady() {
 	if (this->mRenderFormatsReady) emit this->manager->ready();
 }
 
-WlBufferQSGDisplayNode::WlBufferQSGDisplayNode(QQuickWindow* window)
-    : window(window)
-    , imageNode(window->createImageNode()) {
-	this->appendChildNode(this->imageNode);
+WlBufferQSGDisplayNode::WlBufferQSGDisplayNode(QQuickWindow* window): window(window) {}
+
+bool WlBufferQSGDisplayNode::hasLiveTexture() const {
+	return this->imageNode != nullptr && this->imageNode->texture() != nullptr;
+}
+
+void WlBufferQSGDisplayNode::clearImageNode() {
+	if (!this->imageNode) return;
+	this->removeChildNode(this->imageNode);
+	delete this->imageNode;
+	this->imageNode = nullptr;
+}
+
+void WlBufferQSGDisplayNode::resetSlot(BufferSlot& slot) {
+	if (slot.second && this->imageNode && this->imageNode->texture() == slot.second->texture()) {
+		this->clearImageNode();
+	}
+	slot.first = nullptr;
+	slot.second.reset();
+}
+
+bool WlBufferQSGDisplayNode::setImageTexture(QSGTexture* texture) {
+	if (!texture) {
+		this->clearImageNode();
+		return false;
+	}
+	if (!this->imageNode) {
+		this->imageNode = this->window->createImageNode();
+		this->imageNode->setFiltering(this->filtering);
+		this->appendChildNode(this->imageNode);
+	}
+	this->imageNode->setTexture(texture);
+	return true;
 }
 
 void WlBufferQSGDisplayNode::setRect(const QRectF& rect) {
+	if (!this->imageNode) return;
 	const auto* buffer = (this->presentSecondBuffer ? this->buffer2 : this->buffer1).first;
 	if (!buffer) return;
 
@@ -175,37 +205,63 @@ void WlBufferQSGDisplayNode::setRect(const QRectF& rect) {
 }
 
 void WlBufferQSGDisplayNode::setFiltering(QSGTexture::Filtering filtering) {
-	this->imageNode->setFiltering(filtering);
+	this->filtering = filtering;
+	if (this->imageNode) this->imageNode->setFiltering(filtering);
 }
 
 bool WlBufferQSGDisplayNode::syncSwapchain(const WlBufferSwapchain& swapchain) {
+	auto invalidateActiveIfStale = [&]() {
+		auto& active = this->presentSecondBuffer ? this->buffer2 : this->buffer1;
+		auto* activeSwapBuf =
+		    this->presentSecondBuffer ? swapchain.buffer2.get() : swapchain.buffer1.get();
+		if (active.first != activeSwapBuf) {
+			this->resetSlot(active);
+		}
+	};
+
 	auto* buffer = swapchain.frontbuffer();
-	if (!buffer) return this->imageNode->texture() != nullptr;
+	if (!buffer) {
+		invalidateActiveIfStale();
+		return this->hasLiveTexture();
+	}
 
 	auto& texture = swapchain.presentSecondBuffer ? this->buffer2 : this->buffer1;
 
 	if (swapchain.presentSecondBuffer == this->presentSecondBuffer && texture.first == buffer
 	    && texture.second != nullptr)
 	{
-		return this->imageNode->texture() != nullptr;
+		return this->hasLiveTexture();
 	}
 
 	if (texture.first == buffer && texture.second != nullptr) {
 		texture.second->sync(texture.first, this->window);
-	} else {
-		auto* created = buffer->createQsgTexture(this->window);
-		if (!created) {
+		auto* syncedTex = texture.second->texture();
+		if (!syncedTex) {
+			this->clearImageNode();
 			texture.first = nullptr;
 			texture.second.reset();
-			return this->imageNode->texture() != nullptr;
+			invalidateActiveIfStale();
+			return this->hasLiveTexture();
 		}
-		texture.first = buffer;
-		texture.second.reset(created);
+		this->presentSecondBuffer = swapchain.presentSecondBuffer;
+		return this->setImageTexture(syncedTex);
 	}
 
+	auto* created = buffer->createQsgTexture(this->window);
+	auto* createdTex = created ? created->texture() : nullptr;
+	if (!created || !createdTex) {
+		delete created;
+		this->resetSlot(texture);
+		invalidateActiveIfStale();
+		return this->hasLiveTexture();
+	}
+
+	// Update imageNode before replacing the slot so QSGImageNode never holds a dangling texture.
 	this->presentSecondBuffer = swapchain.presentSecondBuffer;
-	this->imageNode->setTexture(texture.second->texture());
-	return this->imageNode->texture() != nullptr;
+	this->setImageTexture(createdTex);
+	texture.first = buffer;
+	texture.second.reset(created);
+	return true;
 }
 
 } // namespace qs::wayland::buffer

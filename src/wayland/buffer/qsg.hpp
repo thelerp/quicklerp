@@ -36,10 +36,18 @@ public:
 	void setFiltering(QSGTexture::Filtering filtering);
 
 private:
+	using BufferSlot = QPair<WlBuffer*, std::unique_ptr<WlBufferQSGTexture>>;
+
+	[[nodiscard]] bool hasLiveTexture() const;
+	void clearImageNode();
+	void resetSlot(BufferSlot& slot);
+	bool setImageTexture(QSGTexture* texture);
+
 	QQuickWindow* window;
-	QSGImageNode* imageNode;
-	QPair<WlBuffer*, std::unique_ptr<WlBufferQSGTexture>> buffer1;
-	QPair<WlBuffer*, std::unique_ptr<WlBufferQSGTexture>> buffer2;
+	QSGImageNode* imageNode = nullptr;
+	QSGTexture::Filtering filtering = QSGTexture::Nearest;
+	BufferSlot buffer1;
+	BufferSlot buffer2;
 	bool presentSecondBuffer = false;
 };
 
