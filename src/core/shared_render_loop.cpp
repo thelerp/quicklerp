@@ -5,6 +5,8 @@
 #include <dlfcn.h>
 #include <functional>
 
+#include <QtCore/private/qabstractanimation_p.h>
+#include <QtCore/qabstractanimation.h>
 #include <QtCore/qcoreapplication.h>
 #include <QtCore/qloggingcategory.h>
 #include <QtCore/qmutex.h>
@@ -121,6 +123,8 @@ public:
 		this->m_guiCv.wakeOne();
 	}
 
+	[[nodiscard]] QAnimationDriver* animatorDriver() const { return this->m_animatorDriver; }
+
 	void stop() {
 		{
 			QMutexLocker lock(&this->m_mutex);
@@ -132,6 +136,12 @@ public:
 
 protected:
 	void run() override {
+		// Install a wall-clock QAnimationDriver so render-thread QQuickAnimator jobs
+		// advance in monotonic time regardless of how many windows share this thread.
+		QAnimationDriver animatorDriver;
+		animatorDriver.install();
+		this->m_animatorDriver = &animatorDriver;
+
 		for (;;) {
 			Command cmd;
 			{
@@ -199,11 +209,15 @@ protected:
 			}
 		}
 
+		QCoreApplication::sendPostedEvents();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+		this->m_animatorDriver = nullptr;
+		animatorDriver.uninstall();
 	}
 
 private:
 	SharedRhiRenderLoop* m_loop = nullptr;
+	QAnimationDriver* m_animatorDriver = nullptr;
 	QMutex m_mutex;
 	QWaitCondition m_workerCv;
 	QWaitCondition m_guiCv;
@@ -249,32 +263,35 @@ SharedRhiRenderLoop::~SharedRhiRenderLoop() {
 	this->m_sg = nullptr;
 }
 
-void SharedRhiRenderLoop::disconnectSharedRcInitSignals(QQuickWindow* window) {
+void SharedRhiRenderLoop::disconnectSharedRcSignals(QQuickWindow* window) {
 	if (!this->m_shareRenderContext || !this->m_sharedRc) return;
 
-	if (window) {
+	auto disconnectOne = [this](QQuickWindow* qw) {
 		QObject::disconnect(
 		    this->m_sharedRc,
 		    &QSGRenderContext::initialized,
-		    window,
+		    qw,
 		    &QQuickWindow::sceneGraphInitialized
 		);
+		QObject::disconnect(
+		    this->m_sharedRc,
+		    &QSGRenderContext::invalidated,
+		    qw,
+		    &QQuickWindow::sceneGraphInvalidated
+		);
+	};
+
+	if (window) {
+		disconnectOne(window);
 		return;
 	}
 
-	// Disconnect QQuickWindowPrivate::init()'s automatic DirectConnection from
-	// m_sharedRc::initialized for all existing QQuickWindows so initializing the
-	// shared context never broadcasts premature or duplicate sceneGraphInitialized()
-	// signals to secondary windows.
+	// Disconnect automatic DirectConnections from m_sharedRc so init/invalidation
+	// never broadcasts premature or duplicate signals to other windows.
 	for (QWindow* w: QGuiApplication::allWindows()) {
 		if (auto* qw = qobject_cast<QQuickWindow*>(w)) {
 			if (QQuickWindowPrivate::get(qw)->context == this->m_sharedRc) {
-				QObject::disconnect(
-				    this->m_sharedRc,
-				    &QSGRenderContext::initialized,
-				    qw,
-				    &QQuickWindow::sceneGraphInitialized
-				);
+				disconnectOne(qw);
 			}
 		}
 	}
@@ -321,9 +338,9 @@ bool SharedRhiRenderLoop::prepareWindowOnGuiThread(QQuickWindow* window, WindowD
 
 	if (this->m_shareRenderContext && this->m_sharedRc) {
 		if (!this->m_sharedRcInitialized) {
-			this->disconnectSharedRcInitSignals(nullptr);
+			this->disconnectSharedRcSignals(nullptr);
 		} else if (!data->signaledInitialized) {
-			this->disconnectSharedRcInitSignals(window);
+			this->disconnectSharedRcSignals(window);
 		}
 	}
 
@@ -338,7 +355,7 @@ void SharedRhiRenderLoop::show(QQuickWindow* window) {
 	WindowData* data = it->second.get();
 
 	if (this->m_shareRenderContext && this->m_sharedRc) {
-		this->disconnectSharedRcInitSignals(window);
+		this->disconnectSharedRcSignals(window);
 	}
 
 	if (!data->preparedForRhi) {
@@ -473,7 +490,14 @@ void SharedRhiRenderLoop::cleanupWindowOnRenderThread(
 		}
 	}
 
+	this->m_animatingWindowCounts.erase(window);
 	d->rhi = nullptr;
+	if (this->m_renderThread) {
+		QCoreApplication::sendPostedEvents();
+		if (auto* driver = this->m_renderThread->animatorDriver(); !driver || !driver->isRunning()) {
+			this->m_animatingWindowCounts.clear();
+		}
+	}
 	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
@@ -543,12 +567,20 @@ void SharedRhiRenderLoop::teardownGraphicsOnRenderThread(
 		if (this->m_sharedRhi) {
 			this->m_sharedRhi->makeThreadLocalNativeContextCurrent();
 		}
+		if (this->m_shareRenderContext && entry.signaledInitialized) {
+			emit win->sceneGraphInvalidated();
+		}
 		wd->cleanupNodesOnShutdown();
 		if (!this->m_shareRenderContext && entry.rc) {
 			entry.rc->invalidate();
 		}
 		this->releaseSwapchainOnRenderThread(win);
 		wd->rhi = nullptr;
+	}
+
+	this->m_animatingWindowCounts.clear();
+	if (this->m_renderThread) {
+		QCoreApplication::sendPostedEvents();
 	}
 
 	if (this->m_sharedRhi) {
@@ -584,10 +616,14 @@ void SharedRhiRenderLoop::teardownGraphicsOnRenderThread(
 }
 
 void SharedRhiRenderLoop::teardownGraphics(bool deleteRenderContexts) {
+	if (this->m_shareRenderContext && this->m_sharedRc) {
+		this->disconnectSharedRcSignals(nullptr);
+	}
+
 	QList<TeardownWindowEntry> windowList;
 	windowList.reserve(static_cast<qsizetype>(this->m_windows.size()));
 	for (auto& [win, data]: this->m_windows) {
-		windowList.append({win, data->rc});
+		windowList.append({win, data->rc, data->signaledInitialized});
 	}
 
 	QList<QSGRenderContext*> pendingRcs;
@@ -629,10 +665,34 @@ void SharedRhiRenderLoop::teardownGraphics(bool deleteRenderContexts) {
 	this->m_attemptedOffscreenCreate = false;
 }
 
+void SharedRhiRenderLoop::scheduleUpdateForVisibleWindows() {
+	QMetaObject::invokeMethod(
+	    this,
+	    [this]() {
+		    if (this->m_rhiDoomed) return;
+		    QList<QPointer<QQuickWindow>> visibleWindows;
+		    visibleWindows.reserve(static_cast<qsizetype>(this->m_windows.size()));
+		    for (const auto& [win, data]: this->m_windows) {
+			    Q_UNUSED(data);
+			    if (win && win->isVisible()) {
+				    visibleWindows.append(win);
+			    }
+		    }
+		    for (const QPointer<QQuickWindow>& win: visibleWindows) {
+			    if (win && win->isVisible()) {
+				    this->maybeUpdate(win.data());
+			    }
+		    }
+	    },
+	    Qt::QueuedConnection
+	);
+}
+
 void SharedRhiRenderLoop::handleDeviceLoss() {
 	qWarning("SharedRhiRenderLoop: graphics device lost, tearing down shared RHI");
 	this->m_rhiDeviceLost = true;
 	this->teardownGraphics(false);
+	this->scheduleUpdateForVisibleWindows();
 }
 
 bool SharedRhiRenderLoop::eventFilter(QObject* watched, QEvent* event) {
@@ -795,6 +855,31 @@ bool SharedRhiRenderLoop::ensureSwapchainOnRenderThread(
 	return true;
 }
 
+qsizetype SharedRhiRenderLoop::updateWindowAnimationCount(
+    QQuickWindow* window,
+    QUnifiedTimer*& unifiedTimer,
+    qsizetype countBefore
+) {
+	// Flush queued startTimers()/stopTimer() events triggered during syncSceneGraph().
+	QCoreApplication::sendPostedEvents();
+	if (!unifiedTimer) unifiedTimer = QUnifiedTimer::instance(false);
+	const qsizetype countAfter = unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+	const qsizetype delta = countAfter - countBefore;
+	if (delta > 0) {
+		this->m_animatingWindowCounts[window] += delta;
+	} else if (delta < 0) {
+		if (auto it = this->m_animatingWindowCounts.find(window);
+		    it != this->m_animatingWindowCounts.end())
+		{
+			it->second += delta;
+			if (it->second <= 0) {
+				this->m_animatingWindowCounts.erase(it);
+			}
+		}
+	}
+	return delta;
+}
+
 void SharedRhiRenderLoop::renderFrameOnRenderThread(
     const FrameRequest& req,
     FrameSyncResult& res,
@@ -827,8 +912,55 @@ void SharedRhiRenderLoop::renderFrameOnRenderThread(
 	}
 
 	this->m_sharedRhi->makeThreadLocalNativeContextCurrent();
+	QUnifiedTimer* unifiedTimer = this->m_renderThread ? QUnifiedTimer::instance(false) : nullptr;
+	const qsizetype animCountBeforeSync =
+	    unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+
+	bool sceneChangedDuringSync = false;
+	QMetaObject::Connection sceneChangedConn;
+	if (this->m_renderThread && cd->renderer) {
+		cd->renderer->clearChangedFlag();
+		sceneChangedConn = QObject::connect(
+		    cd->renderer,
+		    &QSGAbstractRenderer::sceneGraphChanged,
+		    [&sceneChangedDuringSync]() { sceneChangedDuringSync = true; }
+		);
+	}
+
 	cd->syncSceneGraph();
+	if (sceneChangedConn) QObject::disconnect(sceneChangedConn);
 	if (req.rc) req.rc->endSync();
+
+	if (this->m_renderThread) {
+		const qsizetype delta =
+		    this->updateWindowAnimationCount(window, unifiedTimer, animCountBeforeSync);
+
+		if (auto* driver = this->m_renderThread->animatorDriver()) {
+			if (driver->isRunning()) {
+				if (cd->animationController) cd->animationController->lock();
+				driver->advance();
+				if (cd->animationController) cd->animationController->unlock();
+				// Flush stopTimer() if the last finite animator finished during advance().
+				QCoreApplication::sendPostedEvents();
+			}
+
+			if (!driver->isRunning()) {
+				this->m_animatingWindowCounts.clear();
+			} else if (this->m_animatingWindowCounts.contains(window)) {
+				const qsizetype animCountAfterAdvance =
+				    unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+				qsizetype totalTracked = 0;
+				for (const auto& [w, cnt]: this->m_animatingWindowCounts) {
+					totalTracked += cnt;
+				}
+				if (delta <= 0 && totalTracked > animCountAfterAdvance && !sceneChangedDuringSync) {
+					this->m_animatingWindowCounts.erase(window);
+				} else {
+					res.requeueUpdate = true;
+				}
+			}
+		}
+	}
 
 	// Sync is complete: for normal update frames, wake the GUI thread now so it
 	// can run in parallel with GPU rendering and swapchain presentation.
@@ -913,8 +1045,19 @@ void SharedRhiRenderLoop::grabFrameOnRenderThread(const FrameRequest& req, Frame
 	}
 
 	this->m_sharedRhi->makeThreadLocalNativeContextCurrent();
+	QUnifiedTimer* unifiedTimer = this->m_renderThread ? QUnifiedTimer::instance(false) : nullptr;
+	const qsizetype animCountBeforeSync =
+	    unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+
 	cd->syncSceneGraph();
 	if (req.rc) req.rc->endSync();
+
+	if (this->m_renderThread
+	    && this->updateWindowAnimationCount(window, unifiedTimer, animCountBeforeSync) > 0)
+	{
+		res.requeueUpdate = true;
+	}
+
 	cd->renderSceneGraph();
 
 	res.grabImage = QSGRhiSupport::instance()->grabAndBlockInCurrentFrame(
@@ -1055,6 +1198,7 @@ void SharedRhiRenderLoop::renderWindow(QQuickWindow* window, bool inExpose) {
 	if (syncResult.swRastFallback) {
 		this->m_swRastFallbackDueToSwapchainFailure = true;
 		this->teardownGraphics(false);
+		this->scheduleUpdateForVisibleWindows();
 		return;
 	}
 
@@ -1163,6 +1307,7 @@ QImage SharedRhiRenderLoop::grab(QQuickWindow* window) {
 	if (syncResult.swRastFallback) {
 		this->m_swRastFallbackDueToSwapchainFailure = true;
 		this->teardownGraphics(false);
+		this->scheduleUpdateForVisibleWindows();
 		return {};
 	}
 

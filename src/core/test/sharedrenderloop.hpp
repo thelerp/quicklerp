@@ -11,4 +11,6 @@ private slots:
 	void destroyUnshownWindowCleanly();
 	void reentrantWindowAddAndDestroy();
 	void hideShowReuseChurn();
+	void deviceLossInvalidatesAndRepaintsVisibleWindows();
+	void renderThreadAnimatorAdvancesAndStopsCleanly();
 };

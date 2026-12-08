@@ -9,6 +9,8 @@
 #include <qsignalspy.h>
 #include <QtCore/qthread.h>
 #include <QtGui/qguiapplication.h>
+#include <QtQml/qqmlcomponent.h>
+#include <QtQml/qqmlengine.h>
 #include <QtQuick/private/qquickwindow_p.h>
 #include <QtQuick/private/qsgrenderloop_p.h>
 #include <QtQuick/qquickitem.h>
@@ -311,6 +313,227 @@ void TestSharedRenderLoop::hideShowReuseChurn() { // NOLINT
 	proxy.setVisible(false);
 	QCoreApplication::processEvents();
 	QCOMPARE(wd->swapchain, nullptr);
+}
+
+void TestSharedRenderLoop::deviceLossInvalidatesAndRepaintsVisibleWindows() { // NOLINT
+	auto* loop = dynamic_cast<qs::core::SharedRhiRenderLoop*>(QSGRenderLoop::instance());
+	QVERIFY(loop != nullptr);
+
+	QQuickWindow w1;
+	QQuickWindow w2;
+	QQuickWindow wHidden;
+	w1.resize(96, 96);
+	w2.resize(96, 96);
+	wHidden.resize(96, 96);
+	w1.setColor(Qt::red);
+	w2.setColor(Qt::blue);
+	wHidden.setColor(Qt::green);
+
+	std::atomic<int> w1Init {0};
+	std::atomic<int> w2Init {0};
+	std::atomic<int> wHiddenInit {0};
+	std::atomic<int> w1Invalidated {0};
+	std::atomic<int> w2Invalidated {0};
+	std::atomic<int> wHiddenInvalidated {0};
+	std::atomic<int> w1Swaps {0};
+	std::atomic<int> w2Swaps {0};
+
+	auto wire = [](QQuickWindow& w,
+	               std::atomic<int>& initCnt,
+	               std::atomic<int>& invCnt,
+	               std::atomic<int>* swapCnt) {
+		QObject::connect(
+		    &w,
+		    &QQuickWindow::sceneGraphInitialized,
+		    &w,
+		    [&]() { initCnt.fetch_add(1); },
+		    Qt::DirectConnection
+		);
+		QObject::connect(
+		    &w,
+		    &QQuickWindow::sceneGraphInvalidated,
+		    &w,
+		    [&]() { invCnt.fetch_add(1); },
+		    Qt::DirectConnection
+		);
+		if (swapCnt) {
+			QObject::connect(
+			    &w,
+			    &QQuickWindow::frameSwapped,
+			    &w,
+			    [swapCnt]() { swapCnt->fetch_add(1); },
+			    Qt::DirectConnection
+			);
+		}
+	};
+
+	wire(w1, w1Init, w1Invalidated, &w1Swaps);
+	wire(w2, w2Init, w2Invalidated, &w2Swaps);
+	wire(wHidden, wHiddenInit, wHiddenInvalidated, nullptr);
+
+	w1.show();
+	w2.show();
+	QTRY_VERIFY_WITH_TIMEOUT(w1Swaps.load() >= 1 && w2Swaps.load() >= 1, 5000);
+	QCoreApplication::processEvents();
+
+	QCOMPARE(w1Init.load(), 1);
+	QCOMPARE(w2Init.load(), 1);
+	QCOMPARE(wHiddenInit.load(), 0);
+	QCOMPARE(w1Invalidated.load(), 0);
+	QCOMPARE(w2Invalidated.load(), 0);
+
+	const int prevSwaps1 = w1Swaps.load();
+	const int prevSwaps2 = w2Swaps.load();
+
+	// Simulate GPU device loss: must invalidate both initialized windows exactly once
+	// and automatically schedule queued repaints for visible windows (not hidden ones).
+	loop->handleDeviceLoss();
+
+	QCOMPARE(w1Invalidated.load(), 1);
+	QCOMPARE(w2Invalidated.load(), 1);
+	QCOMPARE(wHiddenInvalidated.load(), 0);
+
+	// Do NOT call w1.update() / w2.update() manually: visible static windows must
+	// recover and repaint automatically via queued maybeUpdate().
+	QTRY_VERIFY_WITH_TIMEOUT(w1Swaps.load() > prevSwaps1 && w2Swaps.load() > prevSwaps2, 5000);
+	QCoreApplication::processEvents();
+
+	QCOMPARE(w1Init.load(), 2);
+	QCOMPARE(w2Init.load(), 2);
+	QCOMPARE(wHiddenInit.load(), 0);
+	QCOMPARE(wHiddenInvalidated.load(), 0);
+
+	QImage g1 = w1.grabWindow();
+	QImage g2 = w2.grabWindow();
+	QVERIFY(!g1.isNull());
+	QVERIFY(!g2.isNull());
+
+	w1.close();
+	w2.close();
+	QCoreApplication::processEvents();
+}
+
+void TestSharedRenderLoop::renderThreadAnimatorAdvancesAndStopsCleanly() { // NOLINT
+	QQmlEngine engine;
+	QQmlComponent comp(&engine);
+	comp.setData(
+	    QByteArrayLiteral(R"(
+import QtQuick
+Item {
+    width: 96
+    height: 96
+    property alias spinner: rect
+    property alias finiteAnim: finiteRot
+    property alias loopAnim: loopRot
+    Rectangle {
+        id: rect
+        width: 48
+        height: 48
+        anchors.centerIn: parent
+        color: "orange"
+        RotationAnimator {
+            id: finiteRot
+            target: rect
+            from: 0
+            to: 180
+            duration: 120
+            loops: 1
+            running: false
+        }
+        RotationAnimator {
+            id: loopRot
+            target: rect
+            from: 0
+            to: 360
+            duration: 400
+            loops: Animation.Infinite
+            running: false
+        }
+    }
+}
+)"),
+	    QUrl()
+	);
+	QVERIFY2(!comp.isError(), qPrintable(comp.errorString()));
+	QCOMPARE(comp.status(), QQmlComponent::Ready);
+
+	QQuickWindow animWin;
+	animWin.resize(96, 96);
+	std::unique_ptr<QObject> rootObj(comp.create());
+	QVERIFY(rootObj != nullptr);
+	auto* rootItem = qobject_cast<QQuickItem*>(rootObj.get());
+	QVERIFY(rootItem != nullptr);
+	rootItem->setParentItem(animWin.contentItem());
+
+	QQuickWindow staticWin;
+	staticWin.resize(96, 96);
+	staticWin.setColor(Qt::darkGray);
+
+	std::atomic<int> animSwaps {0};
+	std::atomic<int> staticSwaps {0};
+	QObject::connect(
+	    &animWin,
+	    &QQuickWindow::frameSwapped,
+	    &animWin,
+	    [&]() { animSwaps.fetch_add(1); },
+	    Qt::DirectConnection
+	);
+	QObject::connect(
+	    &staticWin,
+	    &QQuickWindow::frameSwapped,
+	    &staticWin,
+	    [&]() { staticSwaps.fetch_add(1); },
+	    Qt::DirectConnection
+	);
+
+	animWin.show();
+	staticWin.show();
+	QTRY_VERIFY_WITH_TIMEOUT(animSwaps.load() >= 1 && staticSwaps.load() >= 1, 5000);
+	QCoreApplication::processEvents();
+
+	auto* spinner = rootItem->property("spinner").value<QQuickItem*>();
+	auto* finiteAnim = rootItem->property("finiteAnim").value<QObject*>();
+	auto* loopAnim = rootItem->property("loopAnim").value<QObject*>();
+	QVERIFY(spinner != nullptr);
+	QVERIFY(finiteAnim != nullptr);
+	QVERIFY(loopAnim != nullptr);
+
+	// 1. Finite RotationAnimator must advance to completion and write back final rotation (180).
+	const int swapsBeforeFinite = animSwaps.load();
+	QVERIFY(finiteAnim->setProperty("running", true));
+	QTRY_VERIFY_WITH_TIMEOUT(
+	    !finiteAnim->property("running").toBool() && qFuzzyCompare(spinner->rotation(), 180.0),
+	    5000
+	);
+	QVERIFY(animSwaps.load() > swapsBeforeFinite);
+
+	// 2. Infinite RotationAnimator must keep driving frames on animWin while NOT spinning staticWin.
+	const int swapsBeforeLoop = animSwaps.load();
+	const int staticBeforeLoop = staticSwaps.load();
+	QVERIFY(loopAnim->setProperty("running", true));
+	QTRY_VERIFY_WITH_TIMEOUT(animSwaps.load() >= swapsBeforeLoop + 3, 5000);
+	// Trigger one update on staticWin while animWin is animating; staticWin must NOT start spinning.
+	staticWin.update();
+	QTRY_VERIFY_WITH_TIMEOUT(staticSwaps.load() >= staticBeforeLoop + 1, 5000);
+	QTest::qWait(80);
+	const int staticDuringLoop = staticSwaps.load();
+	QVERIFY2(
+	    staticDuringLoop <= staticBeforeLoop + 2,
+	    qPrintable(QStringLiteral("staticWin spun during animWin animation: %1 -> %2")
+	                   .arg(staticBeforeLoop)
+	                   .arg(staticDuringLoop))
+	);
+
+	// 3. Stopping the infinite RotationAnimator must stop frame updates cleanly (no CPU spin).
+	QVERIFY(loopAnim->setProperty("running", false));
+	QTest::qWait(100);
+	const int swapsAfterStop = animSwaps.load();
+	QTest::qWait(150);
+	QCOMPARE(animSwaps.load(), swapsAfterStop);
+
+	animWin.close();
+	staticWin.close();
+	QCoreApplication::processEvents();
 }
 
 int main(int argc, char** argv) {

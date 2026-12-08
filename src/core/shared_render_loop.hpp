@@ -16,7 +16,12 @@ class QQmlEngine;
 class QRunnable;
 class QSGContext;
 class QSGRenderContext;
+class QUnifiedTimer;
 QT_END_NAMESPACE
+
+#ifdef QS_TEST
+class TestSharedRenderLoop;
+#endif
 
 namespace qs::core {
 
@@ -28,6 +33,9 @@ namespace qs::core {
 /// thread per PanelWindow.
 class SharedRhiRenderLoop: public QSGRenderLoop {
 	Q_OBJECT;
+#ifdef QS_TEST
+	friend class ::TestSharedRenderLoop;
+#endif
 
 public:
 	explicit SharedRhiRenderLoop(bool shareRenderContext = true, bool singleThread = false);
@@ -99,18 +107,25 @@ private:
 	struct TeardownWindowEntry {
 		QQuickWindow* window = nullptr;
 		QSGRenderContext* rc = nullptr;
+		bool signaledInitialized = false;
 	};
 
 	bool prepareWindowOnGuiThread(QQuickWindow* window, WindowData* data);
-	void disconnectSharedRcInitSignals(QQuickWindow* window = nullptr);
+	void disconnectSharedRcSignals(QQuickWindow* window = nullptr);
 	static void teardownActiveOnExit();
 	void registerExitTeardownRoutine();
 	void renderWindow(QQuickWindow* window, bool inExpose = false);
 	void releaseSwapchain(QQuickWindow* window);
 	void handleDeviceLoss();
+	void scheduleUpdateForVisibleWindows();
 	void teardownGraphics(bool deleteRenderContexts = false);
 
 	// Render-thread (or GUI-thread in singleThread mode) operations.
+	qsizetype updateWindowAnimationCount(
+	    QQuickWindow* window,
+	    QUnifiedTimer*& unifiedTimer,
+	    qsizetype countBefore
+	);
 	bool ensureRhiOnRenderThread(const FrameRequest& req, FrameSyncResult& res);
 	bool ensureSwapchainOnRenderThread(const FrameRequest& req, FrameSyncResult& res);
 	void releaseSwapchainOnRenderThread(QQuickWindow* window);
@@ -156,6 +171,7 @@ private:
 	int m_sharedSampleCount = 1;
 	QQuickGraphicsConfiguration m_sharedGraphicsConfig;
 	mutable QSGRenderContext* m_sharedRc = nullptr;
+	std::unordered_map<QQuickWindow*, qsizetype> m_animatingWindowCounts;
 
 	RenderThread* m_renderThread = nullptr;
 };
