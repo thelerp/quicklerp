@@ -3,6 +3,7 @@
 
 #include <qlogging.h>
 #include <qobject.h>
+#include <qpointer.h>
 #include <qqmlcomponent.h>
 #include <qqmlcontext.h>
 #include <qqmlengine.h>
@@ -54,6 +55,18 @@ void LazyLoader::setItem(QObject* item) {
 	emit this->activeChanged();
 }
 
+namespace {
+
+void destroyIncubator(QsQmlIncubator*& slot, LazyLoader* owner) {
+	auto* inc = slot;
+	slot = nullptr;
+	QObject::disconnect(inc, nullptr, owner, nullptr);
+	inc->clear();
+	delete inc;
+}
+
+} // namespace
+
 bool LazyLoader::isLoading() const { return this->incubator != nullptr; }
 
 void LazyLoader::setLoading(bool loading) {
@@ -63,19 +76,16 @@ void LazyLoader::setLoading(bool loading) {
 	if (loading) {
 		this->incubateIfReady();
 	} else {
-		if (this->incubator != nullptr) {
-			QObject::disconnect(this->incubator, nullptr, this, nullptr);
-			this->incubator->clear();
-			delete this->incubator;
-			this->incubator = nullptr;
-			if (this->cleanupComponent && this->mComponent != nullptr) {
-				delete this->mComponent;
-				this->mComponent = nullptr;
-			}
-			emit this->loadingChanged();
-		} else if (this->cleanupComponent && this->mComponent != nullptr) {
+		const bool hadIncubator = this->incubator != nullptr;
+		if (hadIncubator) {
+			destroyIncubator(this->incubator, this);
+		}
+		if (this->cleanupComponent && this->mComponent != nullptr) {
 			delete this->mComponent;
 			this->mComponent = nullptr;
+		}
+		if (hadIncubator) {
+			emit this->loadingChanged();
 		}
 	}
 }
@@ -98,23 +108,26 @@ void LazyLoader::setActive(bool active) {
 		if (!wasActive && !wasLoading) return;
 
 		this->targetActive = false;
+		if (wasLoading) {
+			this->targetLoading = false;
+		}
+
+		QPointer<LazyLoader> self(this);
 
 		if (this->isActive()) {
 			this->setItem(nullptr);
+			if (!self) return;
 		}
 
-		if (wasLoading) {
-			this->targetLoading = false;
-			if (this->incubator != nullptr) {
-				QObject::disconnect(this->incubator, nullptr, this, nullptr);
-				this->incubator->clear();
-				delete this->incubator;
-				this->incubator = nullptr;
-				emit this->loadingChanged();
-			}
+		if (wasLoading && !this->targetLoading && this->incubator != nullptr) {
+			destroyIncubator(this->incubator, this);
+			emit this->loadingChanged();
+			if (!self) return;
 		}
 
-		if (this->cleanupComponent && this->mComponent != nullptr) {
+		if (this->cleanupComponent && this->mComponent != nullptr && !this->targetActive
+		    && !this->targetLoading && !this->isActive() && !this->isLoading())
+		{
 			delete this->mComponent;
 			this->mComponent = nullptr;
 		}
@@ -221,34 +234,52 @@ void LazyLoader::incubateIfReady(bool overrideReloadCheck) {
 	QObject::connect(this->incubator, &QsQmlIncubator::failed, this, &LazyLoader::onIncubationFailed);
 	// clang-format on
 
+	auto* inc = this->incubator;
+	QPointer<LazyLoader> self(this);
 	emit this->loadingChanged();
+	if (!self || this->incubator != inc || this->mComponent == nullptr) {
+		return;
+	}
 
 	auto* createCtx = QQmlEngine::contextForObject(this->mComponent);
-	this->mComponent->create(*this->incubator, createCtx ? createCtx : parentCtx);
+	this->mComponent->create(*inc, createCtx ? createCtx : parentCtx);
 }
 
 void LazyLoader::onIncubationCompleted() {
-	this->setItem(this->incubator->object());
-	// The incubator is not necessarily inert at the time of this callback,
-	// so deleteLater is required.
-	this->incubator->deleteLater();
+	auto* inc = this->incubator;
+	if (inc == nullptr) return;
+
+	QObject::disconnect(inc, nullptr, this, nullptr);
+	auto* obj = inc->object();
+
+	// Detach before emitting so re-entrant deactivate/reload cannot delete or clobber it;
+	// deleteLater is required because the incubator may still be unwinding.
 	this->incubator = nullptr;
 	this->targetLoading = false;
-	emit this->loadingChanged();
+	inc->deleteLater();
+
+	QPointer<LazyLoader> self(this);
+	this->setItem(obj);
+	if (self) {
+		emit this->loadingChanged();
+	}
 }
 
 void LazyLoader::onIncubationFailed() {
+	auto* inc = this->incubator;
+	if (inc == nullptr) return;
+
 	qWarning() << "Failed to create LazyLoader component";
 
-	for (auto& error: this->incubator->errors()) {
+	for (auto& error: inc->errors()) {
 		qWarning() << error;
 	}
 
-	QObject::disconnect(this->incubator, nullptr, this, nullptr);
-	this->incubator->deleteLater();
+	QObject::disconnect(inc, nullptr, this, nullptr);
 	this->incubator = nullptr;
 	this->targetLoading = false;
 	this->targetActive = false;
+	inc->deleteLater();
 	if (this->cleanupComponent && this->mComponent != nullptr) {
 		delete this->mComponent;
 		this->mComponent = nullptr;
