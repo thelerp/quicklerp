@@ -1,6 +1,7 @@
 #pragma once
 
 #include <qobject.h>
+#include <qpointer.h>
 #include <qproperty.h>
 #include <qqmlintegration.h>
 #include <qquickwindow.h>
@@ -97,8 +98,10 @@ public:
 
 	void completeWindow() override;
 	void postCompleteWindow() override;
+	void prepareShow() override;
+	void afterHide() override;
+	ProxiedWindow* disownWindow(bool keepItemOwnership = false) override;
 	void onPolished() override;
-	bool deleteOnInvisible() const override;
 
 	void setScreen(QuickshellScreenInfo* screen) override;
 	void setVisible(bool visible) override;
@@ -129,10 +132,13 @@ private slots:
 
 private:
 	void targetVisibleChanged();
+	void updateTransientParent(QWindow* bw);
+	void preparePopup(bool repositionNow);
 
 	QQuickWindow* parentBackingWindow();
 
 	PopupAnchor mAnchor {this};
+	QPointer<QWindow> connectedParent;
 	bool pendingReposition = false;
 
 	Q_OBJECT_BINDABLE_PROPERTY(ProxyPopupWindow, bool, bWantsVisible);

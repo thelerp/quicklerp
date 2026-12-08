@@ -110,6 +110,10 @@ ProxiedWindow* ProxyWindowBase::createQQuickWindow() { return new ProxiedWindow(
 void ProxyWindowBase::ensureQWindow() {
 	auto format = QSurfaceFormat::defaultFormat();
 
+	const auto userOpaque = this->qsSurfaceFormat.opaqueModified
+	                          ? this->qsSurfaceFormat.opaque
+	                          : this->mColor.alpha() >= 255;
+
 	{
 		// match QtQuick's default format, including env var controls
 		static const auto useDepth = qEnvironmentVariableIsEmpty("QSG_NO_DEPTH_BUFFER");
@@ -124,9 +128,14 @@ void ProxyWindowBase::ensureQWindow() {
 		else if (!useStencil) format.setStencilBufferSize(0);
 
 		static const auto sharedRhi = qEnvironmentVariableIntValue("QS_SHARED_RHI") == 1;
-		auto opaque = !sharedRhi
-		           && (this->qsSurfaceFormat.opaqueModified ? this->qsSurfaceFormat.opaque
-		                                                    : this->mColor.alpha() >= 255);
+		// When QS_SHARED_RHI=1, all QQuickWindows share one EGLContext/QRhi.
+		// On EGL/OpenGL, eglMakeCurrent() requires every window's EGLSurface to
+		// match the shared EGLContext's EGLConfig, so RGBA8888 (alphaBufferSize(8))
+		// and non-blocking swapInterval(0) must be uniform across all windows.
+		// The user's opacity intent is still forwarded via `_qs_opaque` so swapchains
+		// on backends with per-swapchain alpha modes (e.g. Vulkan) can preserve
+		// opaque compositor hints.
+		const auto opaque = !sharedRhi && userOpaque;
 
 		format.setOption(QSurfaceFormat::ResetNotification);
 
@@ -152,11 +161,15 @@ void ProxyWindowBase::ensureQWindow() {
 		}
 	}
 
-	if (useOldWindow) return;
+	if (useOldWindow) {
+		this->window->setProperty("_qs_opaque", userOpaque);
+		return;
+	}
 	delete this->window;
 	this->window = nullptr; // createQQuickWindow may indirectly reference this->window
 	this->window = this->createQQuickWindow();
 	this->window->setFormat(format);
+	this->window->setProperty("_qs_opaque", userOpaque);
 
 	// needed for vulkan dmabuf import, qt ignores these if not applicable
 	auto graphicsConfig = this->window->graphicsConfiguration();
@@ -275,7 +288,13 @@ void ProxyWindowBase::onVisibleChanged() {
 	emit this->visibleChanged();
 }
 
-bool ProxyWindowBase::deleteOnInvisible() const { return false; }
+bool ProxyWindowBase::deleteOnInvisible() const {
+	return qEnvironmentVariableIntValue("QS_DELETE_ON_INVISIBLE") == 1;
+}
+
+void ProxyWindowBase::prepareShow() { this->applyInputMask(); }
+
+void ProxyWindowBase::afterHide() {}
 
 QQuickWindow* ProxyWindowBase::backingWindow() const { return this->window; }
 QQuickItem* ProxyWindowBase::contentItem() const { return this->mContentItem; }
@@ -298,9 +317,13 @@ void ProxyWindowBase::setVisible(bool visible) {
 void ProxyWindowBase::setVisibleDirect(bool visible) {
 	if (this->deleteOnInvisible()) {
 		if (visible) {
-			if (visible == this->isVisibleDirect()) return;
+			if (this->isVisibleDirect()) {
+				this->bBackerVisibility = true;
+				return;
+			}
 			this->createWindow();
 			this->polishItems();
+			this->prepareShow();
 			this->window->setVisible(true);
 			this->bBackerVisibility = true;
 		} else {
@@ -314,9 +337,20 @@ void ProxyWindowBase::setVisibleDirect(bool visible) {
 		}
 
 		if (this->window != nullptr) {
-			if (visible) this->polishItems();
-			this->window->setVisible(visible);
-			this->bBackerVisibility = visible;
+			if (visible) {
+				if (this->isVisibleDirect()) {
+					this->bBackerVisibility = true;
+					return;
+				}
+				this->polishItems();
+				this->prepareShow();
+				this->window->setVisible(true);
+				this->bBackerVisibility = true;
+			} else {
+				if (this->window->isVisible()) this->window->setVisible(false);
+				this->bBackerVisibility = false;
+				this->afterHide();
+			}
 		}
 	}
 }
@@ -455,6 +489,11 @@ void ProxyWindowBase::setColor(QColor color) {
 		this->window->setColor(premultiplied);
 		// setColor also modifies the alpha buffer size of the surface format
 		this->window->setFormat(this->mSurfaceFormat);
+
+		const auto userOpaque = this->qsSurfaceFormat.opaqueModified
+		                          ? this->qsSurfaceFormat.opaque
+		                          : this->mColor.alpha() >= 255;
+		this->window->setProperty("_qs_opaque", userOpaque);
 	}
 }
 
@@ -481,8 +520,11 @@ void ProxyWindowBase::setMask(PendingRegion* mask) {
 void ProxyWindowBase::setSurfaceFormat(QsSurfaceFormat format) {
 	if (format == this->qsSurfaceFormat) return;
 	if (this->window != nullptr) {
-		qmlWarning(this) << "Cannot set window surface format.";
-		return;
+		if (this->isVisibleDirect()) {
+			qmlWarning(this) << "Cannot set window surface format.";
+			return;
+		}
+		this->deleteWindow();
 	}
 
 	this->qsSurfaceFormat = format;
@@ -658,18 +700,21 @@ void ProxiedWindow::exposeEvent(QExposeEvent* event) {
 
 void ProxyWindowContentItem::updatePolish() { emit this->polished(); }
 
-void ProxyWindowBase::onPolished() {
-	if (this->pendingPolish.inputMask) {
-		QRegion mask;
-		if (this->mMask != nullptr) {
-			mask = this->mMask->applyTo(QRect(0, 0, this->width(), this->height()));
-		}
+void ProxyWindowBase::applyInputMask() {
+	if (!this->pendingPolish.inputMask || this->window == nullptr) return;
 
-		this->window->setFlag(Qt::WindowTransparentForInput, this->mMask != nullptr && mask.isEmpty());
-		this->window->setMask(mask);
-
-		this->pendingPolish.inputMask = false;
+	QRegion mask;
+	if (this->mMask != nullptr) {
+		mask = this->mMask->applyTo(QRect(0, 0, this->width(), this->height()));
 	}
 
+	this->window->setFlag(Qt::WindowTransparentForInput, this->mMask != nullptr && mask.isEmpty());
+	this->window->setMask(mask);
+
+	this->pendingPolish.inputMask = false;
+}
+
+void ProxyWindowBase::onPolished() {
+	this->applyInputMask();
 	emit this->polished();
 }

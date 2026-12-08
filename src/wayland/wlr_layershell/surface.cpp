@@ -96,15 +96,17 @@ LayerSurfaceBridge* LayerSurfaceBridge::init(QWindow* window, LayerSurfaceState 
 	if (!bridge) {
 		bridge = new LayerSurfaceBridge(window);
 		window->setProperty("layershell_bridge", QVariant::fromValue(bridge));
-	} else if (!bridge->state.isCompatible(state)) {
+	} else if (bridge->surface && !bridge->state.isCompatible(state)) {
 		return nullptr;
 	}
 
 	if (!bridge->surface) {
-		// Qt appears to be resetting the window's screen on creation on some systems. This works around it.
-		auto* screen = window->screen();
-		window->create();
-		window->setScreen(screen);
+		if (!window->handle()) {
+			// Qt appears to be resetting the window's screen on creation on some systems. This works around it.
+			auto* screen = window->screen();
+			window->create();
+			window->setScreen(screen);
+		}
 
 		auto* waylandWindow = dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle());
 		if (waylandWindow == nullptr) {
@@ -122,7 +124,9 @@ LayerSurfaceBridge* LayerSurfaceBridge::init(QWindow* window, LayerSurfaceState 
 			}
 		}
 
-		waylandWindow->setShellIntegration(layershellIntegration);
+		if (waylandWindow->shellIntegration() != layershellIntegration) {
+			waylandWindow->setShellIntegration(layershellIntegration);
+		}
 	}
 
 	bridge->state = std::move(state);
@@ -176,6 +180,7 @@ LayerSurface::LayerSurface(LayerShellIntegration* shell, QtWaylandClient::QWayla
 	this->set_exclusive_zone(QHighDpi::toNativePixels(s.exclusiveZone, qwindow));
 	this->set_keyboard_interactivity(toWaylandKeyboardFocus(s.keyboardFocus));
 
+	this->committed = s;
 	this->bridge->surface = this;
 }
 
