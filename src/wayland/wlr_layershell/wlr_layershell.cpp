@@ -105,13 +105,16 @@ void WlrLayershell::connectBridge(LayerSurfaceBridge* bridge) {
 
 void WlrLayershell::onBridgeDestroyed() { this->bridge = nullptr; }
 
-bool WlrLayershell::deleteOnInvisible() const {
-	// Qt windows behave weirdly when geometry is modified and setVisible(false)
-	// is subsequently called in the same frame.
-	// It will attach buffers to the wayland surface unconditionally before
-	// the surface receives a configure event, causing a protocol error.
-	// To remedy this we forcibly disallow window reuse.
-	return true;
+void WlrLayershell::prepareShow() {
+	this->ProxyWindowBase::prepareShow();
+
+	if (this->window != nullptr) {
+		this->connectBridge(LayerSurfaceBridge::init(this->window, this->computeState()));
+		if (!this->bridge) {
+			qWarning() << "Could not attach Layershell extension to QQuickWindow before show. Layer "
+			              "will not behave correctly.";
+		}
+	}
 }
 
 void WlrLayershell::onPolished() {

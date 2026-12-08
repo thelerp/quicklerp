@@ -123,8 +123,8 @@ public:
 	ProxiedWindow* retrieveWindow(QObject* oldInstance) override;
 	ProxiedWindow* createQQuickWindow() override;
 	void connectWindow() override;
+	void prepareShow() override;
 	ProxiedWindow* disownWindow(bool keepItemOwnership = false) override;
-	[[nodiscard]] bool deleteOnInvisible() const override;
 
 	void onPolished() override;
 	void trySetWidth(qint32 implicitWidth) override;

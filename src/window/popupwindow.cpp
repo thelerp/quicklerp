@@ -15,6 +15,7 @@ ProxyPopupWindow::ProxyPopupWindow(QObject* parent): ProxyWindowBase(parent) {
 	this->mVisible = false;
 
 	// clang-format off
+	QObject::connect(this, &ProxyWindowBase::closed, this, &ProxyPopupWindow::onClosed);
 	QObject::connect(&this->mAnchor, &PopupAnchor::windowChanged, this, &ProxyPopupWindow::onParentWindowChanged);
 	QObject::connect(&this->mAnchor, &PopupAnchor::windowRectChanged, this, &ProxyPopupWindow::reposition);
 	QObject::connect(&this->mAnchor, &PopupAnchor::edgesChanged, this, &ProxyPopupWindow::reposition);
@@ -41,29 +42,79 @@ void ProxyPopupWindow::targetVisibleChanged() {
 	this->ProxyWindowBase::setVisible(this->bTargetVisible);
 }
 
+void ProxyPopupWindow::updateTransientParent(QWindow* bw) {
+	if (this->connectedParent != bw) {
+		if (this->connectedParent) {
+			QObject::disconnect(this->connectedParent, nullptr, this, nullptr);
+		}
+
+		this->connectedParent = bw;
+
+		if (bw && PopupPositioner::instance()->shouldRepositionOnMove()) {
+			QObject::connect(bw, &QWindow::xChanged, this, &ProxyPopupWindow::reposition);
+			QObject::connect(bw, &QWindow::yChanged, this, &ProxyPopupWindow::reposition);
+			QObject::connect(bw, &QWindow::widthChanged, this, &ProxyPopupWindow::reposition);
+			QObject::connect(bw, &QWindow::heightChanged, this, &ProxyPopupWindow::reposition);
+		}
+	}
+
+	if (this->window && this->window->transientParent() != bw) {
+		this->window->setTransientParent(bw);
+	}
+}
+
+void ProxyPopupWindow::preparePopup(bool repositionNow) {
+	if (!this->window) return;
+
+	this->updateTransientParent(this->mAnchor.backingWindow());
+
+	const auto targetType = this->bWantsGrab ? Qt::Popup : Qt::ToolTip;
+	if (this->window->type() != targetType) {
+		this->window->setFlags((this->window->flags() & ~Qt::WindowType_Mask) | targetType);
+	}
+
+	if (repositionNow) {
+		this->pendingReposition = false;
+		this->mAnchor.markDirty();
+		PopupPositioner::instance()->reposition(&this->mAnchor, this->window);
+	}
+}
+
 void ProxyPopupWindow::completeWindow() {
 	this->ProxyWindowBase::completeWindow();
 
 	// clang-format off
-	QObject::connect(this, &ProxyWindowBase::closed, this, &ProxyPopupWindow::onClosed);
 	QObject::connect(this->window, &QWindow::widthChanged, this, &ProxyPopupWindow::reposition);
 	QObject::connect(this->window, &QWindow::heightChanged, this, &ProxyPopupWindow::reposition);
 	// clang-format on
 
-	auto* bw = this->mAnchor.backingWindow();
+	// If the backing window is already visible (hot-reload), reposition immediately
+	// since setVisibleDirect(true) will short-circuit. Otherwise prepareShow()
+	// repositions once after polishItems() and before setVisible(true).
+	this->preparePopup(this->window->isVisible());
+}
 
-	if (bw && PopupPositioner::instance()->shouldRepositionOnMove()) {
-		QObject::connect(bw, &QWindow::xChanged, this, &ProxyPopupWindow::reposition);
-		QObject::connect(bw, &QWindow::yChanged, this, &ProxyPopupWindow::reposition);
-		QObject::connect(bw, &QWindow::widthChanged, this, &ProxyPopupWindow::reposition);
-		QObject::connect(bw, &QWindow::heightChanged, this, &ProxyPopupWindow::reposition);
-	}
+void ProxyPopupWindow::prepareShow() {
+	this->ProxyWindowBase::prepareShow();
+	if (!this->window) return;
 
-	this->window->setTransientParent(bw);
-	this->window->setFlag(this->bWantsGrab ? Qt::Popup : Qt::ToolTip);
+	// Restore requested implicit dimensions in case the compositor constrained
+	// the popup size on a previous show (e.g. PopupAdjustment::Resize).
+	this->trySetWidth(this->implicitWidth());
+	this->trySetHeight(this->implicitHeight());
 
-	this->mAnchor.markDirty();
-	PopupPositioner::instance()->reposition(&this->mAnchor, this->window);
+	this->preparePopup(true);
+}
+
+void ProxyPopupWindow::afterHide() {
+	this->ProxyWindowBase::afterHide();
+	this->pendingReposition = false;
+	this->updateTransientParent(nullptr);
+}
+
+ProxiedWindow* ProxyPopupWindow::disownWindow(bool keepItemOwnership) {
+	this->updateTransientParent(nullptr);
+	return this->ProxyWindowBase::disownWindow(keepItemOwnership);
 }
 
 void ProxyPopupWindow::postCompleteWindow() {
@@ -143,5 +194,3 @@ void ProxyPopupWindow::onPolished() {
 		}
 	}
 }
-
-bool ProxyPopupWindow::deleteOnInvisible() const { return true; }

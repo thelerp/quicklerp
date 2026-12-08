@@ -1,7 +1,9 @@
 #include "popupwindow.hpp"
 
+#include <qquickitem.h>
 #include <qquickwindow.h>
 #include <qsignalspy.h>
+#include <qtenvironmentvariables.h>
 #include <qtest.h>
 #include <qtestcase.h>
 #include <qwindow.h>
@@ -176,6 +178,82 @@ void TestPopupWindow::xMigrationFix() { // NOLINT
 	popup.setVisible(true);
 
 	QCOMPARE(popup.x(), parent.x());
+}
+
+void TestPopupWindow::reuseAcrossHideShow() { // NOLINT
+	qunsetenv("QS_DELETE_ON_INVISIBLE");
+
+	auto parent = ProxyWindowBase();
+	auto popup = ProxyPopupWindow();
+
+	QQuickItem child;
+	child.setParentItem(popup.contentItem());
+
+	popup.setImplicitWidth(120);
+	popup.setImplicitHeight(80);
+	popup.anchor()->setWindow(&parent);
+	popup.setVisible(true);
+
+	parent.reload();
+	popup.reload();
+
+	auto* backing = popup.backingWindow();
+	QVERIFY(backing != nullptr);
+	QVERIFY(backing->isVisible());
+	QCOMPARE(child.window(), backing);
+	QCOMPARE(backing->type(), Qt::ToolTip);
+
+	QSignalSpy windowChangedSpy(&child, &QQuickItem::windowChanged);
+	QSignalSpy anchoringSpy(popup.anchor(), &PopupAnchor::anchoring);
+
+	for (int i = 0; i < 25; ++i) {
+		popup.setVisible(false);
+		QCOMPARE(popup.backingWindow(), backing);
+		QVERIFY(!backing->isVisible());
+		QCOMPARE(backing->transientParent(), nullptr);
+
+		// Toggle grabFocus and resize while hidden.
+		const bool grab = (i % 2) == 0;
+		popup.bindableGrabFocus().setValue(grab);
+		popup.setImplicitWidth(120 + (i % 4) * 10);
+		popup.setImplicitHeight(80 + (i % 3) * 10);
+
+		const int prevAnchoring = anchoringSpy.length();
+		popup.setVisible(true);
+		QCOMPARE(popup.backingWindow(), backing);
+		QVERIFY(backing->isVisible());
+		QCOMPARE(backing->transientParent(), parent.backingWindow());
+		QCOMPARE(backing->type(), grab ? Qt::Popup : Qt::ToolTip);
+		QCOMPARE(backing->width(), popup.implicitWidth());
+		QCOMPARE(backing->height(), popup.implicitHeight());
+		QVERIFY(anchoringSpy.length() >= prevAnchoring + 1);
+	}
+
+	// Zero QQuickItem reparenting across all 25 hide/show cycles.
+	QCOMPARE(windowChangedSpy.length(), 0);
+}
+
+void TestPopupWindow::deleteOnInvisibleEscapeHatch() { // NOLINT
+	qputenv("QS_DELETE_ON_INVISIBLE", "1");
+
+	auto parent = ProxyWindowBase();
+	auto popup = ProxyPopupWindow();
+
+	popup.anchor()->setWindow(&parent);
+	popup.setVisible(true);
+
+	parent.reload();
+	popup.reload();
+
+	QVERIFY(popup.backingWindow() != nullptr);
+	popup.setVisible(false);
+	QCOMPARE(popup.backingWindow(), nullptr);
+
+	popup.setVisible(true);
+	QVERIFY(popup.backingWindow() != nullptr);
+	QVERIFY(popup.backingWindow()->isVisible());
+
+	qunsetenv("QS_DELETE_ON_INVISIBLE");
 }
 
 QTEST_MAIN(TestPopupWindow);

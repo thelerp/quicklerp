@@ -96,6 +96,8 @@ public:
 	virtual void connectWindow();
 	virtual void completeWindow();
 	virtual void postCompleteWindow();
+	virtual void prepareShow();
+	virtual void afterHide();
 	[[nodiscard]] virtual bool deleteOnInvisible() const;
 
 	[[nodiscard]] QQuickWindow* backingWindow() const;
@@ -230,6 +232,7 @@ protected:
 private:
 	void polishItems();
 	void updateMask();
+	void applyInputMask();
 };
 
 class ProxyWindowAttached: public QsWindowAttached {

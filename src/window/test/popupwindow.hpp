@@ -15,4 +15,6 @@ private slots:
 	void attachParentLate();
 	void reparentLate();
 	void xMigrationFix();
+	void reuseAcrossHideShow();
+	void deleteOnInvisibleEscapeHatch();
 };
