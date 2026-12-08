@@ -17,4 +17,8 @@ private slots:
 	void xMigrationFix();
 	void reuseAcrossHideShow();
 	void deleteOnInvisibleEscapeHatch();
+	void prepareShowRestoresSizeBeforePolish();
+	void crossScreenPopupReuse();
+	void pooledWindowSetScreenNull();
+	void pooledWindowScreenDestroyed();
 };

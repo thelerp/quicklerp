@@ -24,3 +24,7 @@ target_link_libraries(quickshell-hyprland-focus-grab PRIVATE
 qs_module_pch(quickshell-hyprland-focus-grab SET large)
 
 target_link_libraries(quickshell PRIVATE quickshell-hyprland-focus-grabplugin)
+
+if (BUILD_TESTING)
+	add_subdirectory(test)
+endif()

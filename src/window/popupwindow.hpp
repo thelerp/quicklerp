@@ -99,6 +99,7 @@ public:
 	void completeWindow() override;
 	void postCompleteWindow() override;
 	void prepareShow() override;
+	void finalizeShow() override;
 	void afterHide() override;
 	ProxiedWindow* disownWindow(bool keepItemOwnership = false) override;
 	void onPolished() override;

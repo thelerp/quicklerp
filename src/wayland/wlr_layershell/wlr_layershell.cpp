@@ -105,8 +105,8 @@ void WlrLayershell::connectBridge(LayerSurfaceBridge* bridge) {
 
 void WlrLayershell::onBridgeDestroyed() { this->bridge = nullptr; }
 
-void WlrLayershell::prepareShow() {
-	this->ProxyWindowBase::prepareShow();
+void WlrLayershell::finalizeShow() {
+	this->ProxyWindowBase::finalizeShow();
 
 	if (this->window != nullptr) {
 		this->connectBridge(LayerSurfaceBridge::init(this->window, this->computeState()));
@@ -130,8 +130,13 @@ void WlrLayershell::trySetWidth(qint32 /*implicitWidth*/) { this->onStateChanged
 void WlrLayershell::trySetHeight(qint32 /*implicitHeight*/) { this->onStateChanged(); }
 
 void WlrLayershell::setScreen(QuickshellScreenInfo* screen) {
-	this->compositorPicksScreen = screen == nullptr;
+	this->compositorPicksScreen = screen == nullptr || screen->screen == nullptr;
 	this->ProxyWindowBase::setScreen(screen);
+}
+
+void WlrLayershell::onScreenDestroyed() {
+	this->compositorPicksScreen = true;
+	this->ProxyWindowBase::onScreenDestroyed();
 }
 
 void WlrLayershell::onStateChanged() { this->schedulePolish(); }
