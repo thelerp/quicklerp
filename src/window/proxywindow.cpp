@@ -292,7 +292,9 @@ bool ProxyWindowBase::deleteOnInvisible() const {
 	return qEnvironmentVariableIntValue("QS_DELETE_ON_INVISIBLE") == 1;
 }
 
-void ProxyWindowBase::prepareShow() { this->applyInputMask(); }
+void ProxyWindowBase::prepareShow() {}
+
+void ProxyWindowBase::finalizeShow() { this->applyInputMask(); }
 
 void ProxyWindowBase::afterHide() {}
 
@@ -315,43 +317,30 @@ void ProxyWindowBase::setVisible(bool visible) {
 }
 
 void ProxyWindowBase::setVisibleDirect(bool visible) {
-	if (this->deleteOnInvisible()) {
-		if (visible) {
-			if (this->isVisibleDirect()) {
-				this->bBackerVisibility = true;
-				return;
-			}
-			this->createWindow();
-			this->polishItems();
-			this->prepareShow();
-			this->window->setVisible(true);
+	if (visible) {
+		if (this->isVisibleDirect()) {
 			this->bBackerVisibility = true;
-		} else {
-			if (this->window != nullptr) this->window->setVisible(false);
-			this->bBackerVisibility = false;
-			this->deleteWindow();
+			return;
 		}
-	} else {
-		if (visible && this->window == nullptr) {
+		if (this->deleteOnInvisible() || this->window == nullptr) {
 			this->createWindow();
 		}
+		this->prepareShow();
+		this->polishItems();
+		this->finalizeShow();
+		this->window->setVisible(true);
+		this->bBackerVisibility = true;
+		return;
+	}
 
-		if (this->window != nullptr) {
-			if (visible) {
-				if (this->isVisibleDirect()) {
-					this->bBackerVisibility = true;
-					return;
-				}
-				this->polishItems();
-				this->prepareShow();
-				this->window->setVisible(true);
-				this->bBackerVisibility = true;
-			} else {
-				if (this->window->isVisible()) this->window->setVisible(false);
-				this->bBackerVisibility = false;
-				this->afterHide();
-			}
-		}
+	if (this->deleteOnInvisible()) {
+		if (this->window != nullptr) this->window->setVisible(false);
+		this->bBackerVisibility = false;
+		this->deleteWindow();
+	} else if (this->window != nullptr) {
+		if (this->window->isVisible()) this->window->setVisible(false);
+		this->bBackerVisibility = false;
+		this->afterHide();
 	}
 }
 
@@ -362,6 +351,9 @@ void ProxyWindowBase::schedulePolish() {
 }
 
 void ProxyWindowBase::polishItems() {
+	this->mContentItem->setWidth(this->width());
+	this->mContentItem->setHeight(this->height());
+
 	// Due to QTBUG-126704, layouts in invisible windows don't update their dimensions.
 	// Usually this isn't an issue, but it is when the size of a window is based on the size
 	// of its content, and that content is in a layout.
@@ -398,7 +390,12 @@ void ProxyWindowBase::setImplicitWidth(qint32 implicitWidth) {
 	else emit this->widthChanged();
 }
 
-void ProxyWindowBase::trySetWidth(qint32 implicitWidth) { this->window->setWidth(implicitWidth); }
+void ProxyWindowBase::trySetWidth(qint32 implicitWidth) {
+	this->window->setWidth(implicitWidth);
+	if (!this->window->isVisible()) {
+		this->mContentItem->setWidth(this->width());
+	}
+}
 
 void ProxyWindowBase::setImplicitHeight(qint32 implicitHeight) {
 	if (implicitHeight == this->bImplicitHeight) return;
@@ -410,6 +407,9 @@ void ProxyWindowBase::setImplicitHeight(qint32 implicitHeight) {
 
 void ProxyWindowBase::trySetHeight(qint32 implicitHeight) {
 	this->window->setHeight(implicitHeight);
+	if (!this->window->isVisible()) {
+		this->mContentItem->setHeight(this->height());
+	}
 }
 
 qint32 ProxyWindowBase::width() const {
@@ -432,6 +432,14 @@ void ProxyWindowBase::setHeight(qint32 height) {
 	qmlWarning(this) << "Setting `height` is deprecated. Set `implicitHeight` instead.";
 }
 
+void ProxyWindowBase::resetBackingScreen() {
+	auto* prevScreen = this->window->screen();
+	this->window->setScreen(nullptr);
+	if (this->window->screen() == prevScreen) {
+		emit this->screenChanged();
+	}
+}
+
 void ProxyWindowBase::setScreen(QuickshellScreenInfo* screen) {
 	auto* qscreen = screen == nullptr ? nullptr : screen->screen;
 	auto newMScreen = this->mScreen != qscreen;
@@ -443,15 +451,26 @@ void ProxyWindowBase::setScreen(QuickshellScreenInfo* screen) {
 	auto* oldScreen = this->qscreen();
 	this->mScreen = qscreen;
 
-	if (oldScreen != qscreen) {
-		if (this->window == nullptr) {
+	if (this->window == nullptr) {
+		if (oldScreen != this->qscreen() || newMScreen) {
 			emit this->screenChanged();
-		} else if (qscreen) {
+		}
+	} else if (qscreen != nullptr) {
+		if (oldScreen != qscreen) {
 			auto reshow = this->isVisibleDirect();
 			if (reshow) this->setVisibleDirect(false);
 			if (this->window != nullptr) this->window->setScreen(qscreen);
 			if (reshow) this->setVisibleDirect(true);
 		}
+	} else if (newMScreen) {
+		auto reshow = this->isVisibleDirect();
+		if (reshow) this->setVisibleDirect(false);
+		if (this->window != nullptr) {
+			this->resetBackingScreen();
+		} else if (!reshow) {
+			emit this->screenChanged();
+		}
+		if (reshow) this->setVisibleDirect(true);
 	}
 
 	if (qscreen && newMScreen) {
@@ -459,7 +478,16 @@ void ProxyWindowBase::setScreen(QuickshellScreenInfo* screen) {
 	}
 }
 
-void ProxyWindowBase::onScreenDestroyed() { this->mScreen = nullptr; }
+void ProxyWindowBase::onScreenDestroyed() {
+	auto* destroyedScreen = this->mScreen;
+	this->mScreen = nullptr;
+
+	if (this->window != nullptr && this->window->screen() == destroyedScreen) {
+		this->resetBackingScreen();
+	} else {
+		emit this->screenChanged();
+	}
+}
 
 QScreen* ProxyWindowBase::qscreen() const {
 	if (this->window) return this->window->screen();

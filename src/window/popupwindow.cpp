@@ -58,8 +58,14 @@ void ProxyPopupWindow::updateTransientParent(QWindow* bw) {
 		}
 	}
 
-	if (this->window && this->window->transientParent() != bw) {
-		this->window->setTransientParent(bw);
+	if (this->window) {
+		if (this->window->transientParent() != bw) {
+			this->window->setTransientParent(bw);
+		}
+
+		if (bw && bw->screen() && this->window->screen() != bw->screen()) {
+			this->window->setScreen(bw->screen());
+		}
 	}
 }
 
@@ -89,8 +95,8 @@ void ProxyPopupWindow::completeWindow() {
 	// clang-format on
 
 	// If the backing window is already visible (hot-reload), reposition immediately
-	// since setVisibleDirect(true) will short-circuit. Otherwise prepareShow()
-	// repositions once after polishItems() and before setVisible(true).
+	// since setVisibleDirect(true) will short-circuit. Otherwise prepareShow() and
+	// finalizeShow() prepare and reposition around polishItems() before setVisible(true).
 	this->preparePopup(this->window->isVisible());
 }
 
@@ -103,7 +109,16 @@ void ProxyPopupWindow::prepareShow() {
 	this->trySetWidth(this->implicitWidth());
 	this->trySetHeight(this->implicitHeight());
 
-	this->preparePopup(true);
+	this->preparePopup(false);
+}
+
+void ProxyPopupWindow::finalizeShow() {
+	this->ProxyWindowBase::finalizeShow();
+	if (!this->window) return;
+
+	this->pendingReposition = false;
+	this->mAnchor.markDirty();
+	PopupPositioner::instance()->reposition(&this->mAnchor, this->window);
 }
 
 void ProxyPopupWindow::afterHide() {

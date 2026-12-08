@@ -123,7 +123,7 @@ public:
 	ProxiedWindow* retrieveWindow(QObject* oldInstance) override;
 	ProxiedWindow* createQQuickWindow() override;
 	void connectWindow() override;
-	void prepareShow() override;
+	void finalizeShow() override;
 	ProxiedWindow* disownWindow(bool keepItemOwnership = false) override;
 
 	void onPolished() override;
@@ -174,6 +174,9 @@ signals:
 	QSDOC_HIDE void exclusiveZoneChanged();
 	QSDOC_HIDE void exclusionModeChanged();
 	QSDOC_HIDE void marginsChanged();
+
+protected slots:
+	void onScreenDestroyed() override;
 
 private slots:
 	void updateAutoExclusion();

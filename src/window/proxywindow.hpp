@@ -97,6 +97,7 @@ public:
 	virtual void completeWindow();
 	virtual void postCompleteWindow();
 	virtual void prepareShow();
+	virtual void finalizeShow();
 	virtual void afterHide();
 	[[nodiscard]] virtual bool deleteOnInvisible() const;
 
@@ -180,13 +181,13 @@ protected slots:
 	virtual void onWidthChanged();
 	virtual void onHeightChanged();
 	virtual void onPolished();
+	virtual void onScreenDestroyed();
 
 private slots:
 	void onSceneGraphError(QQuickWindow::SceneGraphError error, const QString& message);
 	void onVisibleChanged();
 	void onMaskChanged();
 	void onMaskDestroyed();
-	void onScreenDestroyed();
 	void onExposed();
 
 protected:
@@ -233,6 +234,7 @@ private:
 	void polishItems();
 	void updateMask();
 	void applyInputMask();
+	void resetBackingScreen();
 };
 
 class ProxyWindowAttached: public QsWindowAttached {
