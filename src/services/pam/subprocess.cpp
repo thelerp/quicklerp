@@ -12,6 +12,7 @@
 #else
 #include <security/_pam_types.h>
 #endif
+#include <fcntl.h>
 #include <security/pam_appl.h>
 #include <unistd.h>
 
@@ -27,7 +28,13 @@ pid_t PamConversation::createSubprocess(
 	auto toSubprocess = std::array<int, 2>();
 	auto fromSubprocess = std::array<int, 2>();
 
-	if (pipe(toSubprocess.data()) == -1 || pipe(fromSubprocess.data()) == -1) {
+	if (pipe2(toSubprocess.data(), O_CLOEXEC) == -1) {
+		qCDebug(logPam) << "Failed to create pipes for subprocess.";
+		return 0;
+	}
+	if (pipe2(fromSubprocess.data(), O_CLOEXEC) == -1) {
+		close(toSubprocess[0]);
+		close(toSubprocess[1]);
 		qCDebug(logPam) << "Failed to create pipes for subprocess.";
 		return 0;
 	}
@@ -40,7 +47,15 @@ pid_t PamConversation::createSubprocess(
 	auto pid = fork();
 
 	if (pid < 0) {
+		close(toSubprocess[0]);
+		close(toSubprocess[1]);
+		close(fromSubprocess[0]);
+		close(fromSubprocess[1]);
+		free(configDirF); // NOLINT
+		free(configF);    // NOLINT
+		free(userF);      // NOLINT
 		qCDebug(logPam) << "Failed to fork for subprocess.";
+		return 0;
 	} else if (pid == 0) {
 		close(toSubprocess[1]);   // close w
 		close(fromSubprocess[0]); // close r
@@ -194,6 +209,9 @@ int PamSubprocess::conversation(
 			logIf(delegate->log) << "Got response for request.";
 
 			response.resp = strdup(resp.c_str()); // NOLINT (include)
+			for (volatile char* p = resp.data(); p < resp.data() + resp.size(); ++p) {
+				*p = '\0';
+			}
 		}
 	}
 
