@@ -43,7 +43,7 @@ jobs:
             base-devel cmake ninja pkgconf spirv-tools cli11 jemalloc \
             qt6-base qt6-declarative qt6-shadertools qt6-svg qt6-wayland \
             wayland wayland-protocols libdrm mesa pipewire pam polkit \
-            vulkan-headers libxcb xcb-util-wm
+            vulkan-headers libxcb xcb-util-wm xorg-server-xvfb
 
       - name: Install build dependencies (Fedora)
         if: matrix.distro == 'fedora'
@@ -53,11 +53,9 @@ jobs:
             qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
             qt6-qtshadertools-devel qt6-qtsvg-devel qt6-qtwayland-devel \
             wayland-devel wayland-protocols-devel libdrm-devel mesa-libgbm-devel \
-            pipewire-devel pam-devel polkit-devel
+            mesa-dri-drivers xorg-x11-server-Xvfb pipewire-devel pam-devel polkit-devel
 
       - name: Configure, build, and run CTest
-        env:
-          QT_QPA_PLATFORM: offscreen
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -66,7 +64,8 @@ jobs:
             -DX11=OFF -DI3=OFF \
             -DBUILD_TESTING=ON
           cmake --build build -j"$(nproc)"
-          ctest --test-dir build --output-on-failure
+          xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb \
+            ctest --test-dir build --output-on-failure
 
   clang-format:
     name: Code Style (clang-format)
