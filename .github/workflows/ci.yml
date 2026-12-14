@@ -43,7 +43,7 @@ jobs:
             base-devel cmake ninja pkgconf spirv-tools cli11 jemalloc \
             qt6-base qt6-declarative qt6-shadertools qt6-svg qt6-wayland \
             wayland wayland-protocols libdrm mesa pipewire pam polkit \
-            google-breakpad libxcb xcb-util-wm
+            libxcb xcb-util-wm
 
       - name: Install build dependencies (Fedora)
         if: matrix.distro == 'fedora'
@@ -60,6 +60,7 @@ jobs:
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DDISTRIBUTOR="Lerp Runtime" \
+            -DCRASH_REPORTER=OFF \
             -DX11=OFF -DI3=OFF \
             -DBUILD_TESTING=ON
           cmake --build build -j"$(nproc)"
@@ -68,6 +69,8 @@ jobs:
   clang-format:
     name: Code Style (clang-format)
     runs-on: ubuntu-24.04
+    container:
+      image: archlinux:latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -76,11 +79,14 @@ jobs:
 
       - name: Install clang-format
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-format
+          pacman --noconfirm --noprogressbar -Syyu
+          pacman --noconfirm --noprogressbar -Sy clang git
 
       - name: Check modified Lerp C++ files
+        env:
+          WORKSPACE: ${{ github.workspace }}
         run: |
+          git config --global --add safe.directory "$WORKSPACE"
           files=$(git ls-files 'src/*.cpp' 'src/*.hpp' 'src/**/*.cpp' 'src/**/*.hpp')
           clang-format --dry-run --Werror --style=file $files
 
