@@ -302,7 +302,9 @@ public:
 
 	[[nodiscard]] QRect geometry() const override { return this->mGeometry; }
 	[[nodiscard]] int depth() const override { return 32; }
-	[[nodiscard]] QImage::Format format() const override { return QImage::Format_ARGB32_Premultiplied; }
+	[[nodiscard]] QImage::Format format() const override {
+		return QImage::Format_ARGB32_Premultiplied;
+	}
 	[[nodiscard]] qreal devicePixelRatio() const override { return this->mDpr; }
 	[[nodiscard]] QString name() const override { return this->mName; }
 

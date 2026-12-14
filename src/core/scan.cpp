@@ -100,8 +100,9 @@ void QmlScanner::scanDir(const QDir& dir) {
 			// verify we have a valid module name.
 			for (auto& c: end) {
 				if (c == '/') c = '.';
-				else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-				         || c == '_')
+				else if (
+				    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+				)
 				{
 				} else {
 					qCWarning(logQmlScanner) << "Module path contains invalid characters for a module name: "
@@ -174,8 +175,10 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 						auto c = line.at(importCursor);
 						if (c == '.') c = '/';
 						else if (c == ' ') break;
-						else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-						         || c == '_')
+						else if (
+						    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+						    || c == '_'
+						)
 						{
 						} else {
 							qCWarning(logQmlScanner) << "Import line contains invalid characters: " << line;
@@ -187,8 +190,9 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 					}
 
 					imports.append(this->rootPath.filePath(path));
-				} else if (auto startQuot = line.indexOf('"');
-				           startQuot != -1 && line.length() >= startQuot + 3)
+				} else if (
+				    auto startQuot = line.indexOf('"'); startQuot != -1 && line.length() >= startQuot + 3
+				)
 				{
 					auto endQuot = line.indexOf('"', startQuot + 1);
 					if (endQuot == -1) continue;

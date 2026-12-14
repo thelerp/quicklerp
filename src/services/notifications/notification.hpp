@@ -159,7 +159,7 @@ public:
 	[[nodiscard]] QBindable<QString> bindableAppIcon() const { return &this->bAppIcon; }
 	[[nodiscard]] QBindable<QString> bindableSummary() const { return &this->bSummary; }
 	[[nodiscard]] QBindable<QString> bindableBody() const { return &this->bBody; }
-	[[nodiscard]] QBindable<NotificationUrgency ::Enum> bindableUrgency() const {
+	[[nodiscard]] QBindable<NotificationUrgency::Enum> bindableUrgency() const {
 		return &this->bUrgency;
 	}
 

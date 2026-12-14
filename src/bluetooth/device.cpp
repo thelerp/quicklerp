@@ -114,7 +114,7 @@ void BluetoothDevice::connect() {
 			        << "Failed to connect to device " << this << ": " << reply.error().message();
 
 			    this->bState = this->bConnected ? BluetoothDeviceState::Connected
-			                                    : BluetoothDeviceState::Disconnected;
+					                                : BluetoothDeviceState::Disconnected;
 		    } else {
 			    qCDebug(logDevice) << "Successfully connected to to device" << this;
 		    }
@@ -153,7 +153,7 @@ void BluetoothDevice::disconnect() {
 			        << "Failed to disconnect from device " << this << ": " << reply.error().message();
 
 			    this->bState = this->bConnected ? BluetoothDeviceState::Connected
-			                                    : BluetoothDeviceState::Disconnected;
+					                                : BluetoothDeviceState::Disconnected;
 		    } else {
 			    qCDebug(logDevice) << "Successfully disconnected from from device" << this;
 		    }

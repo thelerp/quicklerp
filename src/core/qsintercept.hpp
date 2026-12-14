@@ -16,10 +16,7 @@ QS_DECLARE_LOGGING_CATEGORY(logQsIntercept);
 
 class QsUrlInterceptor: public QQmlAbstractUrlInterceptor {
 public:
-	QsUrlInterceptor(
-	    const QDir& configRoot,
-	    const QHash<QString, QString>& fileIntercepts
-	)
+	QsUrlInterceptor(const QDir& configRoot, const QHash<QString, QString>& fileIntercepts)
 	    : configRoot(configRoot)
 	    , fileIntercepts(fileIntercepts) {}
 

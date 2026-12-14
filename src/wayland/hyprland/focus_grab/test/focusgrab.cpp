@@ -1,5 +1,4 @@
 #include "focusgrab.hpp"
-
 #include <memory>
 
 #include <private/qwaylandwindow_p.h>

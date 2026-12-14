@@ -195,7 +195,7 @@ void HyprlandIpc::makeRequest(
 		*finished = true;
 		QObject::disconnect(requestSocket, nullptr, this, nullptr);
 		requestSocket->deleteLater();
-		callback(ok, ok ? std::move(*response) : QByteArray{});
+		callback(ok, ok ? std::move(*response) : QByteArray {});
 	};
 
 	auto connectedCallback = [this, request, requestSocket, response, finish]() {

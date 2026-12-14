@@ -110,9 +110,8 @@ ProxiedWindow* ProxyWindowBase::createQQuickWindow() { return new ProxiedWindow(
 void ProxyWindowBase::ensureQWindow() {
 	auto format = QSurfaceFormat::defaultFormat();
 
-	const auto userOpaque = this->qsSurfaceFormat.opaqueModified
-	                          ? this->qsSurfaceFormat.opaque
-	                          : this->mColor.alpha() >= 255;
+	const auto userOpaque = this->qsSurfaceFormat.opaqueModified ? this->qsSurfaceFormat.opaque
+	                                                             : this->mColor.alpha() >= 255;
 
 	{
 		// match QtQuick's default format, including env var controls
@@ -518,9 +517,8 @@ void ProxyWindowBase::setColor(QColor color) {
 		// setColor also modifies the alpha buffer size of the surface format
 		this->window->setFormat(this->mSurfaceFormat);
 
-		const auto userOpaque = this->qsSurfaceFormat.opaqueModified
-		                          ? this->qsSurfaceFormat.opaque
-		                          : this->mColor.alpha() >= 255;
+		const auto userOpaque = this->qsSurfaceFormat.opaqueModified ? this->qsSurfaceFormat.opaque
+		                                                             : this->mColor.alpha() >= 255;
 		this->window->setProperty("_qs_opaque", userOpaque);
 	}
 }

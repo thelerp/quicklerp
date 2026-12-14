@@ -301,11 +301,7 @@ QSGNode* ScreencopyView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 	// updatePaintNode() runs on the scene graph render thread; always dispatch
 	// Wayland screencopy protocol calls back to the GUI thread.
 	if (this->mLive) {
-		QMetaObject::invokeMethod(
-		    this,
-		    &ScreencopyView::scheduleNextCapture,
-		    Qt::QueuedConnection
-		);
+		QMetaObject::invokeMethod(this, &ScreencopyView::scheduleNextCapture, Qt::QueuedConnection);
 	}
 	return node;
 }

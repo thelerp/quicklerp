@@ -205,10 +205,12 @@ void JsonAdapter::deserializeRec(const QJsonObject& json, QObject* obj, const QM
 					qmlWarning(this) << "Failed to deserialize property " << prop.name() << " as object. Got "
 					                 << jval.toVariant().typeName();
 				}
-			} else if (QMetaType::canConvert(
-			               prop.metaType(),
-			               QMetaType::fromType<QQmlListProperty<JsonObject>>()
-			           ))
+			} else if (
+			    QMetaType::canConvert(
+			        prop.metaType(),
+			        QMetaType::fromType<QQmlListProperty<JsonObject>>()
+			    )
+			)
 			{
 				auto pval = prop.read(obj);
 

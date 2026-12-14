@@ -119,8 +119,9 @@ void PolkitAgentImpl::cancelAuthentication(AuthRequest* request) {
 	auto* flow = this->bActiveFlow.value();
 	if (flow && flow->authRequest() == request) {
 		flow->cancelFromAgent();
-	} else if (auto it = std::ranges::find(this->queuedRequests, request);
-	           it != this->queuedRequests.end())
+	} else if (
+	    auto it = std::ranges::find(this->queuedRequests, request); it != this->queuedRequests.end()
+	)
 	{
 		qCDebug(logPolkit) << "removing queued authentication request for action" << (*it)->actionId;
 		(*it)->cancel("Authentication request was cancelled");
