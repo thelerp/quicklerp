@@ -89,36 +89,25 @@ void FocusGrab::attachWaylandWindow(
 		entry.waylandWindow = waylandWindow;
 		entry.addedSurface = nullptr;
 
-		entry.surfaceCreatedConn = QObject::connect(
-		    waylandWindow,
-		    &QWaylandWindow::surfaceCreated,
-		    this,
-		    [this, window]() {
+		entry.surfaceCreatedConn =
+		    QObject::connect(waylandWindow, &QWaylandWindow::surfaceCreated, this, [this, window]() {
 			    auto entryIt = this->trackedWindows.find(window);
 			    if (entryIt == this->trackedWindows.end()) return;
 			    this->syncWaylandSurface(*entryIt, dynamic_cast<QWaylandWindow*>(window->handle()));
-		    }
-		);
+		    });
 
-		entry.surfaceDestroyedConn = QObject::connect(
-		    waylandWindow,
-		    &QWaylandWindow::surfaceDestroyed,
-		    this,
-		    [this, window]() {
+		entry.surfaceDestroyedConn =
+		    QObject::connect(waylandWindow, &QWaylandWindow::surfaceDestroyed, this, [this, window]() {
 			    auto entryIt = this->trackedWindows.find(window);
 			    if (entryIt == this->trackedWindows.end()) return;
 			    entryIt->addedSurface = nullptr;
 			    if (entryIt->waylandWindow) {
 				    this->pendingAdditions.removeAll(entryIt->waylandWindow);
 			    }
-		    }
-		);
+		    });
 
-		entry.waylandDestroyedConn = QObject::connect(
-		    waylandWindow,
-		    &QObject::destroyed,
-		    this,
-		    [this, window, waylandWindow]() {
+		entry.waylandDestroyedConn =
+		    QObject::connect(waylandWindow, &QObject::destroyed, this, [this, window, waylandWindow]() {
 			    auto entryIt = this->trackedWindows.find(window);
 			    if (entryIt == this->trackedWindows.end()) return;
 			    this->pendingAdditions.removeAll(waylandWindow);
@@ -130,8 +119,7 @@ void FocusGrab::attachWaylandWindow(
 				    entryIt->waylandDestroyedConn = {};
 				    this->connectVisibleWatcher(window, *entryIt);
 			    }
-		    }
-		);
+		    });
 	}
 
 	this->syncWaylandSurface(entry, waylandWindow);

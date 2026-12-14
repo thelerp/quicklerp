@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main, quicklerp]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & CTest (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Arch Linux
+            image: archlinux:latest
+            distro: arch
+          - label: Fedora
+            image: fedora:latest
+            distro: fedora
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies (Arch)
+        if: matrix.distro == 'arch'
+        run: |
+          pacman --noconfirm --noprogressbar -Syyu
+          pacman --noconfirm --noprogressbar -Sy \
+            base-devel cmake ninja pkgconf spirv-tools cli11 jemalloc \
+            qt6-base qt6-declarative qt6-shadertools qt6-svg qt6-wayland \
+            wayland wayland-protocols libdrm mesa pipewire pam polkit \
+            google-breakpad libxcb xcb-util-wm
+
+      - name: Install build dependencies (Fedora)
+        if: matrix.distro == 'fedora'
+        run: |
+          dnf -y install \
+            gcc-c++ cmake ninja-build pkgconf-pkg-config spirv-tools cli11-devel jemalloc-devel \
+            qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel \
+            qt6-qtshadertools-devel qt6-qtsvg-devel qt6-qtwayland-devel \
+            wayland-devel wayland-protocols-devel libdrm-devel mesa-libgbm-devel \
+            pipewire-devel pam-devel polkit-devel
+
+      - name: Configure, build, and run CTest
+        run: |
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DDISTRIBUTOR="Lerp Runtime" \
+            -DX11=OFF -DI3=OFF \
+            -DBUILD_TESTING=ON
+          cmake --build build -j"$(nproc)"
+          ctest --test-dir build --output-on-failure
+
+  clang-format:
+    name: Code Style (clang-format)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install clang-format
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+
+      - name: Check modified Lerp C++ files
+        run: |
+          files=$(git ls-files 'src/*.cpp' 'src/*.hpp' 'src/**/*.cpp' 'src/**/*.hpp')
+          clang-format --dry-run --Werror --style=file $files
+
+  zizmor:
+    name: Workflow Security Lint (zizmor)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa1551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2

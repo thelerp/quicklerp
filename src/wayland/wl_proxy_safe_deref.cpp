@@ -8,7 +8,7 @@
 
 namespace {
 QS_LOGGING_CATEGORY(logDeref, "quickshell.wayland.safederef", QtWarningMsg);
-using wl_proxy_get_listener_t = const void* (*) (wl_proxy*);
+using wl_proxy_get_listener_t = const void* (*)(wl_proxy*);
 wl_proxy_get_listener_t original_wl_proxy_get_listener = nullptr; // NOLINT
 } // namespace
 

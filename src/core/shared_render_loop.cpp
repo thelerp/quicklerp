@@ -1,8 +1,6 @@
 #include "shared_render_loop.hpp"
-
 #include <algorithm>
 #include <deque>
-#include <dlfcn.h>
 #include <functional>
 
 #include <QtCore/private/qabstractanimation_p.h>
@@ -32,6 +30,7 @@
 #include <QtQuick/private/qsgrhisupport_p.h>
 #include <QtQuick/qquickitem.h>
 #include <QtQuick/qquickwindow.h>
+#include <dlfcn.h>
 #include <rhi/qrhi.h>
 
 #include "generation.hpp"
@@ -178,22 +177,14 @@ protected:
 			}
 			case Command::Type::CleanupWindow: {
 				bool deleteRcOnGui = false;
-				this->m_loop->cleanupWindowOnRenderThread(
-				    cmd.window,
-				    cmd.rc,
-				    cmd.flag1,
-				    cmd.flag2,
-				    deleteRcOnGui
-				);
+				this->m_loop
+				    ->cleanupWindowOnRenderThread(cmd.window, cmd.rc, cmd.flag1, cmd.flag2, deleteRcOnGui);
 				if (cmd.outFlag) *cmd.outFlag = deleteRcOnGui;
 				break;
 			}
 			case Command::Type::TeardownGraphics: {
-				this->m_loop->teardownGraphicsOnRenderThread(
-				    cmd.teardownWindows,
-				    cmd.pendingRcs,
-				    cmd.flag1
-				);
+				this->m_loop
+				    ->teardownGraphicsOnRenderThread(cmd.teardownWindows, cmd.pendingRcs, cmd.flag1);
 				break;
 			}
 			case Command::Type::PostJob: {
@@ -236,9 +227,8 @@ SharedRhiRenderLoop::SharedRhiRenderLoop(bool shareRenderContext, bool singleThr
 	}
 	qInfo().nospace()
 	    << "SharedRhiRenderLoop active (shared QRhi + "
-	    << (shareRenderContext ? "shared QSGRenderContext" : "per-window QSGRenderContext")
-	    << ", " << (singleThread ? "single-threaded GUI mode" : "1 dedicated shared render thread")
-	    << ")";
+	    << (shareRenderContext ? "shared QSGRenderContext" : "per-window QSGRenderContext") << ", "
+	    << (singleThread ? "single-threaded GUI mode" : "1 dedicated shared render thread") << ")";
 }
 
 SharedRhiRenderLoop::~SharedRhiRenderLoop() {
@@ -456,7 +446,8 @@ void SharedRhiRenderLoop::cleanupWindowOnRenderThread(
 	if (d->swapchain) {
 		if (!hasHandle) {
 			qWarning(
-			    "SharedRhiRenderLoop cleanup with QQuickWindow %p swapchain %p still alive without native handle; releasing",
+			    "SharedRhiRenderLoop cleanup with QQuickWindow %p swapchain %p still alive without "
+			    "native handle; releasing",
 			    static_cast<void*>(window),
 			    static_cast<void*>(d->swapchain)
 			);
@@ -844,11 +835,10 @@ bool SharedRhiRenderLoop::ensureSwapchainOnRenderThread(
 		res.swapchainOutOfDate = false;
 		cd->hasRenderableSwapchain = true;
 		if (qEnvironmentVariableIntValue("QS_MEM_STATS") == 1) {
-			qInfo().nospace()
-			    << "[shared-rhi] swapchain ready win=" << static_cast<void*>(window)
-			    << " title=\"" << req.title
-			    << "\" size=" << effectiveOutputSize.width() << "x" << effectiveOutputSize.height()
-			    << " totalWindows=" << req.totalWindows;
+			qInfo().nospace() << "[shared-rhi] swapchain ready win=" << static_cast<void*>(window)
+			                  << " title=\"" << req.title << "\" size=" << effectiveOutputSize.width()
+			                  << "x" << effectiveOutputSize.height()
+			                  << " totalWindows=" << req.totalWindows;
 		}
 	}
 
@@ -913,8 +903,7 @@ void SharedRhiRenderLoop::renderFrameOnRenderThread(
 
 	this->m_sharedRhi->makeThreadLocalNativeContextCurrent();
 	QUnifiedTimer* unifiedTimer = this->m_renderThread ? QUnifiedTimer::instance(false) : nullptr;
-	const qsizetype animCountBeforeSync =
-	    unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+	const qsizetype animCountBeforeSync = unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
 
 	bool sceneChangedDuringSync = false;
 	QMetaObject::Connection sceneChangedConn;
@@ -1046,8 +1035,7 @@ void SharedRhiRenderLoop::grabFrameOnRenderThread(const FrameRequest& req, Frame
 
 	this->m_sharedRhi->makeThreadLocalNativeContextCurrent();
 	QUnifiedTimer* unifiedTimer = this->m_renderThread ? QUnifiedTimer::instance(false) : nullptr;
-	const qsizetype animCountBeforeSync =
-	    unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
+	const qsizetype animCountBeforeSync = unifiedTimer ? unifiedTimer->runningAnimationCount() : 0;
 
 	cd->syncSceneGraph();
 	if (req.rc) req.rc->endSync();
@@ -1412,9 +1400,7 @@ void SharedRhiRenderLoop::postJob(QQuickWindow* /*window*/, QRunnable* job) {
 	}
 }
 
-void SharedRhiRenderLoop::handleUpdateRequest(QQuickWindow* window) {
-	this->renderWindow(window);
-}
+void SharedRhiRenderLoop::handleUpdateRequest(QQuickWindow* window) { this->renderWindow(window); }
 
 void maybeInstallSharedRenderLoop() {
 	if (const int pxLimit = qEnvironmentVariableIntValue("QS_PIXMAP_CACHE_KB"); pxLimit > 0) {
@@ -1449,13 +1435,12 @@ void purgeJemallocAndLog(bool logStats) {
 		fn("stats.resident", &resident, &s, nullptr, 0);
 		fn("stats.mapped", &mapped, &s, nullptr, 0);
 		fn("stats.retained", &retained, &s, nullptr, 0);
-		qInfo().nospace()
-		    << "[mem-trim] jemalloc allocated=" << (allocated / 1048576.0)
-		    << "M active=" << (active / 1048576.0)
-		    << "M resident=" << (resident / 1048576.0)
-		    << "M mapped=" << (mapped / 1048576.0)
-		    << "M retained=" << (retained / 1048576.0)
-		    << "M pixmapLimitKB=" << QPixmapCache::cacheLimit();
+		qInfo().nospace() << "[mem-trim] jemalloc allocated=" << (allocated / 1048576.0)
+		                  << "M active=" << (active / 1048576.0)
+		                  << "M resident=" << (resident / 1048576.0)
+		                  << "M mapped=" << (mapped / 1048576.0)
+		                  << "M retained=" << (retained / 1048576.0)
+		                  << "M pixmapLimitKB=" << QPixmapCache::cacheLimit();
 	}
 	if (const auto dumpPath = qEnvironmentVariable("QS_PROF_DUMP"); !dumpPath.isEmpty()) {
 		const QByteArray bytes = dumpPath.toLocal8Bit();
@@ -1469,10 +1454,9 @@ void purgeJemallocAndLog(bool logStats) {
 		for (QWindow* w: QGuiApplication::allWindows()) {
 			auto* qw = qobject_cast<QQuickWindow*>(w);
 			if (!qw) continue;
-			qInfo().nospace()
-			    << "[mem-census] Window " << static_cast<void*>(qw)
-			    << " vis=" << qw->isVisible() << " size=" << qw->width() << "x" << qw->height()
-			    << " dpr=" << qw->effectiveDevicePixelRatio();
+			qInfo().nospace() << "[mem-census] Window " << static_cast<void*>(qw)
+			                  << " vis=" << qw->isVisible() << " size=" << qw->width() << "x"
+			                  << qw->height() << " dpr=" << qw->effectiveDevicePixelRatio();
 			std::function<void(QQuickItem*)> walk = [&](QQuickItem* it) {
 				if (!it) return;
 				totalItems++;
@@ -1482,13 +1466,11 @@ void purgeJemallocAndLog(bool logStats) {
 				    || cls.contains("Shape"))
 				{
 					if (it->width() * it->height() >= 10000 || cls.contains("Canvas")) {
-						qInfo().nospace()
-						    << "[mem-census]   " << cls
-						    << " vis=" << it->isVisible()
-						    << " size=" << int(it->width()) << "x" << int(it->height())
-						    << " op=" << it->opacity()
-						    << " parent="
-						    << (it->parentItem() ? it->parentItem()->metaObject()->className() : "none");
+						qInfo().nospace() << "[mem-census]   " << cls << " vis=" << it->isVisible()
+						                  << " size=" << int(it->width()) << "x" << int(it->height())
+						                  << " op=" << it->opacity() << " parent="
+						                  << (it->parentItem() ? it->parentItem()->metaObject()->className()
+						                                       : "none");
 					}
 				}
 				for (QQuickItem* child: it->childItems()) walk(child);

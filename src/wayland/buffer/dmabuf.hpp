@@ -38,10 +38,10 @@ public:
 	explicit FourCCStr(uint32_t code)
 	    : chars(
 	          {static_cast<char>(code >> 0 & 0xff),
-	           static_cast<char>(code >> 8 & 0xff),
-	           static_cast<char>(code >> 16 & 0xff),
-	           static_cast<char>(code >> 24 & 0xff),
-	           '\0'}
+						 static_cast<char>(code >> 8 & 0xff),
+						 static_cast<char>(code >> 16 & 0xff),
+						 static_cast<char>(code >> 24 & 0xff),
+						 '\0'}
 	      ) {
 		for (auto i = 3; i != 0; i--) {
 			if (this->chars[i] == ' ') this->chars[i] = '\0';

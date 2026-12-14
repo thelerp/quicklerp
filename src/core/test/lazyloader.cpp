@@ -99,7 +99,10 @@ void TestLazyLoader::incubationFailureNullsIncubator() { // NOLINT
 	comp.setData("import QtQuick; NonExistentTypeFooBar {}", QUrl("qrc:/test_fail.qml"));
 	// Component with invalid type errors on load; instead test runtime failure with required property missing.
 	QQmlComponent reqComp(&engine);
-	reqComp.setData("import QtQuick; QtObject { required property int mustProvide }", QUrl("qrc:/test_req.qml"));
+	reqComp.setData(
+	    "import QtQuick; QtObject { required property int mustProvide }",
+	    QUrl("qrc:/test_req.qml")
+	);
 	QVERIFY(reqComp.isReady());
 
 	LazyLoader loader;

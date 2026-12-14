@@ -1,12 +1,10 @@
 #include "sharedrenderloop.hpp"
-
 #include <atomic>
 #include <memory>
 #include <vector>
 
 #include <QtCore/qcoreapplication.h>
 #include <QtCore/qrunnable.h>
-#include <qsignalspy.h>
 #include <QtCore/qthread.h>
 #include <QtGui/qguiapplication.h>
 #include <QtQml/qqmlcomponent.h>
@@ -15,6 +13,7 @@
 #include <QtQuick/private/qsgrenderloop_p.h>
 #include <QtQuick/qquickitem.h>
 #include <QtQuick/qquickwindow.h>
+#include <qsignalspy.h>
 #include <qtest.h>
 #include <qtestcase.h>
 
@@ -520,8 +519,8 @@ Item {
 	QVERIFY2(
 	    staticDuringLoop <= staticBeforeLoop + 2,
 	    qPrintable(QStringLiteral("staticWin spun during animWin animation: %1 -> %2")
-	                   .arg(staticBeforeLoop)
-	                   .arg(staticDuringLoop))
+			               .arg(staticBeforeLoop)
+			               .arg(staticDuringLoop))
 	);
 
 	// 3. Stopping the infinite RotationAnimator must stop frame updates cleanly (no CPU spin).

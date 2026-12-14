@@ -413,9 +413,9 @@ QVariant settingTypeFromQml(const QString& group, const QString& key, const QVar
 				                             : fields[2].toByteArray();
 				r.append(
 				    {.destination = destination,
-				     .prefix = fields[1].value<quint32>(),
-				     .nexthop = nexthop,
-				     .metric = fields[3].value<quint32>()}
+						 .prefix = fields[1].value<quint32>(),
+						 .nexthop = nexthop,
+						 .metric = fields[3].value<quint32>()}
 				);
 			}
 			return QVariant::fromValue(r);

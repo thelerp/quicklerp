@@ -123,7 +123,10 @@ class LazyLoader: public Reloadable {
 	/// The URI to load the component from. Mutually exclusive to @@component.
 	Q_PROPERTY(QString source READ source WRITE setSource NOTIFY sourceChanged);
 	/// Initial properties applied when instantiating from @@source or @@component.
-	Q_PROPERTY(QVariantMap initialProperties READ initialProperties WRITE setInitialProperties NOTIFY initialPropertiesChanged);
+	Q_PROPERTY(
+	    QVariantMap initialProperties READ initialProperties WRITE setInitialProperties NOTIFY
+	        initialPropertiesChanged
+	);
 	Q_CLASSINFO("DefaultProperty", "component");
 	QML_ELEMENT;
 

@@ -78,8 +78,7 @@ QUrl QsUrlInterceptor::intercept(
 			// qmldir actually declares a singleton or internal type; otherwise let
 			// Qt resolve normal file:// components synchronously without QNetworkReply.
 			if (type == QQmlAbstractUrlInterceptor::DataType::QmldirFile
-			    && !it.value().contains("singleton ")
-			    && !it.value().contains("internal "))
+			    && !it.value().contains("singleton ") && !it.value().contains("internal "))
 			{
 				return url;
 			}
