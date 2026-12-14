@@ -64,8 +64,17 @@ jobs:
             -DX11=OFF -DI3=OFF \
             -DBUILD_TESTING=ON
           cmake --build build -j"$(nproc)"
+          # Run headless unit tests under offscreen QPA, sharedrenderloop under Xvfb+llvmpipe,
+          # and all compositor-independent TestPopupWindow cases under offscreen QPA.
+          QT_QPA_PLATFORM=offscreen \
+            ctest --test-dir build --output-on-failure -E '^(sharedrenderloop|popupwindow)$'
           xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 QT_QPA_PLATFORM=xcb \
-            ctest --test-dir build --output-on-failure
+            ctest --test-dir build --output-on-failure -R '^sharedrenderloop$'
+          QT_QPA_PLATFORM=offscreen ./build/src/window/test/popupwindow \
+            initiallyVisible reloadReparent reloadUnparent invisibleWithoutParent \
+            attachParentLate reparentLate xMigrationFix reuseAcrossHideShow \
+            deleteOnInvisibleEscapeHatch prepareShowRestoresSizeBeforePolish \
+            crossScreenPopupReuse pooledWindowSetScreenNull pooledWindowScreenDestroyed
 
   clang-format:
     name: Code Style (clang-format)
