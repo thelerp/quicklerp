@@ -40,15 +40,12 @@ Battle test (requires an active Wayland session):
 ./tests/run-shared-rhi-battle.sh ./build/src/quickshell
 ```
 
-## Related repos
+## Related Repositories
 
-- [`lerp`](https://github.com/thelerp/lerp): Hyprland Lua config, themes, CLI helpers, installer, docs
-- [`core`](https://github.com/thelerp/core): `LerpCore` QML services and C++ `SettingsCore` modules
-- [`mac`](https://github.com/thelerp/mac): Quickshell desktop shell, Settings app, `LerpLock`, `LerpGreeter`
-- [`greeter`](https://github.com/thelerp/greeter): Wayland greeter backend for `greetlerp` / `greetd`
-- [`greetlerp`](https://github.com/thelerp/greetlerp): `greetd` fork with seamless `KD_GRAPHICS` VT handover
-- [`hyprlerp`](https://github.com/thelerp/hyprlerp): Hyprland fork with Liquid Glass and desktop patches
-- [`hyprdecor`](https://github.com/thelerp/hyprdecor): C++ window decoration plugin
+- [`thelerp/lerp`](https://github.com/thelerp/lerp): Desktop engine (`Lerp.*` QML SDK, `SettingsCore`, `SysHelper`, greeter backend, `lerp-portal`, `lerp-up`, packaging, docs)
+- [`thelerp/mac`](https://github.com/thelerp/mac): macOS-inspired Look implementing `look.toml`
+- [`thelerp/greetlerp`](https://github.com/thelerp/greetlerp): `greetd` fork with seamless `KD_GRAPHICS` VT handover
+- [`thelerp/hyprlerp`](https://github.com/thelerp/hyprlerp): Hyprland fork with in-tree titlebars, Liquid Glass, and desktop patches
 
 ## License
 
