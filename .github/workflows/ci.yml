@@ -56,6 +56,8 @@ jobs:
             pipewire-devel pam-devel polkit-devel
 
       - name: Configure, build, and run CTest
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
