@@ -60,7 +60,7 @@ jobs:
           cmake -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DDISTRIBUTOR="Lerp Runtime" \
-            -DCRASH_REPORTER=OFF \
+            -DCRASH_HANDLER=OFF \
             -DX11=OFF -DI3=OFF \
             -DBUILD_TESTING=ON
           cmake --build build -j"$(nproc)"
@@ -83,10 +83,8 @@ jobs:
           pacman --noconfirm --noprogressbar -Sy clang git
 
       - name: Check modified Lerp C++ files
-        env:
-          WORKSPACE: ${{ github.workspace }}
         run: |
-          git config --global --add safe.directory "$WORKSPACE"
+          git config --global --add safe.directory "$PWD"
           files=$(git ls-files 'src/*.cpp' 'src/*.hpp' 'src/**/*.cpp' 'src/**/*.hpp')
           clang-format --dry-run --Werror --style=file $files
 
