@@ -2,6 +2,7 @@
 
 #include <qhash.h>
 #include <qobject.h>
+#include <qpointer.h>
 #include <qtclasshelpermacros.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
@@ -34,7 +35,7 @@ protected:
 	void hyprland_toplevel_window_mapping_handle_v1_failed() override;
 
 private:
-	qs::wayland::toplevel::wlr::ToplevelHandle* handle;
+	QPointer<qs::wayland::toplevel::wlr::ToplevelHandle> handle;
 };
 
 class HyprlandToplevelMappingManager

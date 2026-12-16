@@ -20,8 +20,10 @@ void HyprlandToplevelMappingHandle::hyprland_toplevel_window_mapping_handle_v1_w
     quint32 addressHi,
     quint32 addressLo
 ) {
-	auto address = static_cast<quint64>(addressHi) << 32 | addressLo;
-	HyprlandToplevelMappingManager::instance()->assignAddress(this->handle, address);
+	if (this->handle) {
+		auto address = static_cast<quint64>(addressHi) << 32 | addressLo;
+		HyprlandToplevelMappingManager::instance()->assignAddress(this->handle, address);
+	}
 	delete this;
 }
 

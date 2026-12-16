@@ -79,6 +79,7 @@ private:
 	bool mMinimized = false;
 	bool mFullscreen = false;
 	QWindow* rectWindow = nullptr;
+	QMetaObject::Connection rectVisibleConn;
 };
 
 class ToplevelManager
