@@ -394,7 +394,7 @@ void SharedRhiRenderLoop::hide(QQuickWindow* window) {
 		this->releaseSwapchain(window);
 	}
 	if (auto* gen = EngineGeneration::currentGeneration(); gen && gen->engine) {
-		scheduleMemoryTrim(gen->engine, 3000);
+		scheduleMemoryTrim(gen->engine, 20000);
 	}
 }
 
@@ -1400,6 +1400,20 @@ void SharedRhiRenderLoop::postJob(QQuickWindow* /*window*/, QRunnable* job) {
 	}
 }
 
+void SharedRhiRenderLoop::trimSharedContextCaches() {
+	if (!this->m_shareRenderContext || !this->m_sharedRc || !this->m_sharedRcInitialized) return;
+	for (const auto& [win, data]: this->m_windows) {
+		Q_UNUSED(win);
+		if (data && data->updatePending) return;
+	}
+	QSGRenderContext* rc = this->m_sharedRc;
+	this->postJob(nullptr, QRunnable::create([rc]() {
+		              if (rc && rc->isValid()) {
+			              emit rc->releaseCachedResourcesRequested();
+		              }
+	              }));
+}
+
 void SharedRhiRenderLoop::handleUpdateRequest(QQuickWindow* window) { this->renderWindow(window); }
 
 void maybeInstallSharedRenderLoop() {
@@ -1507,6 +1521,9 @@ void scheduleMemoryTrim(QQmlEngine* engine, int delayMs) {
 				targetEngine->collectGarbage();
 			}
 			QQuickPixmap::purgeCache();
+			if (auto* loop = dynamic_cast<SharedRhiRenderLoop*>(QSGRenderLoop::instance())) {
+				loop->trimSharedContextCaches();
+			}
 			// Do not unconditionally call QPixmapCache::clear() here; it evicts
 			// live bar/dock icons on every popup close. QPixmapCache's configured
 			// cacheLimit naturally bounds its resident size.

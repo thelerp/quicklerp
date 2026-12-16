@@ -54,6 +54,7 @@ public:
 
 	void releaseResources(QQuickWindow* window) override;
 	void postJob(QQuickWindow* window, QRunnable* job) override;
+	void trimSharedContextCaches();
 
 	[[nodiscard]] QAnimationDriver* animationDriver() const override { return nullptr; }
 	[[nodiscard]] QSGContext* sceneGraphContext() const override;
