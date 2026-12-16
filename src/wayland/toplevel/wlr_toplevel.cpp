@@ -138,25 +138,36 @@ void ToplevelHandle::setRectangle(QWindow* window, QRect rect) {
 		QObject::connect(window, &QObject::destroyed, this, &ToplevelHandle::onRectWindowDestroyed);
 	}
 
+	if (this->rectVisibleConn) {
+		QObject::disconnect(this->rectVisibleConn);
+		this->rectVisibleConn = {};
+	}
+
 	if (auto* waylandWindow = dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle())) {
 		this->set_rectangle(waylandWindow->surface(), rect.x(), rect.y(), rect.width(), rect.height());
 	} else {
-		QObject::connect(window, &QWindow::visibleChanged, this, [this, window, rect]() {
-			if (window->isVisible()) {
-				if (window->handle() == nullptr) {
-					window->create();
-				}
+		this->rectVisibleConn =
+		    QObject::connect(window, &QWindow::visibleChanged, this, [this, window, rect]() {
+			    if (window->isVisible()) {
+				    if (window->handle() == nullptr) {
+					    window->create();
+				    }
 
-				auto* waylandWindow = dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle());
-				this->set_rectangle(
-				    waylandWindow->surface(),
-				    rect.x(),
-				    rect.y(),
-				    rect.width(),
-				    rect.height()
-				);
-			}
-		});
+				    if (auto* waylandWindow =
+						        dynamic_cast<QtWaylandClient::QWaylandWindow*>(window->handle()))
+				    {
+					    this->set_rectangle(
+					        waylandWindow->surface(),
+					        rect.x(),
+					        rect.y(),
+					        rect.width(),
+					        rect.height()
+					    );
+				    }
+				    QObject::disconnect(this->rectVisibleConn);
+				    this->rectVisibleConn = {};
+			    }
+		    });
 	}
 }
 

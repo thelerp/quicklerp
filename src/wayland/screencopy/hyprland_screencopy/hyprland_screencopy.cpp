@@ -107,11 +107,18 @@ void HyprlandScreencopyContext::hyprland_toplevel_export_frame_v1_buffer_done() 
 	if (!backbuffer || !backbuffer->buffer()) {
 		qCWarning(logScreencopy) << "Backbuffer creation failed for screencopy. Skipping frame.";
 
-		// Try again. This will be spammy if the compositor continuously sends bad frames.
 		this->destroy();
+		if (++this->backbufferFailures >= 2) {
+			qCWarning(logScreencopy) << "Aborting screencopy after repeated backbuffer failures for"
+			                         << this;
+			emit this->stopped();
+			return;
+		}
 		this->captureFrame();
 		return;
 	}
+
+	this->backbufferFailures = 0;
 
 	this->copy(backbuffer->buffer(), this->copiedFirstFrame ? 0 : 1);
 }

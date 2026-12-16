@@ -137,6 +137,7 @@ void HyprlandIpc::eventSocketReady() {
 
 		rawEvent.chop(1); // remove trailing \n
 		auto splitIdx = rawEvent.indexOf(">>");
+		if (splitIdx < 0) continue;
 		auto event = QByteArrayView(rawEvent.data(), splitIdx);
 		auto data = QByteArrayView(
 		    rawEvent.data() + splitIdx + 2,     // NOLINT
@@ -779,6 +780,8 @@ void HyprlandIpc::refreshToplevels() {
 		auto json = QJsonDocument::fromJson(resp).array();
 
 		const auto& mList = this->mToplevels.valueList();
+		auto seenAddresses = QVector<quint64>();
+		seenAddresses.reserve(json.size());
 
 		for (auto entry: json) {
 			auto object = entry.toObject().toVariantMap();
@@ -790,6 +793,8 @@ void HyprlandIpc::refreshToplevels() {
 				qCWarning(logHyprlandIpc) << "Invalid address in j/clients entry:" << object;
 				continue;
 			}
+
+			seenAddresses.push_back(address);
 
 			auto toplevelsIter =
 			    std::ranges::find_if(mList, [&](HyprlandToplevel* m) { return m->address() == address; });
@@ -807,6 +812,22 @@ void HyprlandIpc::refreshToplevels() {
 
 			auto* workspace = toplevel->bindableWorkspace().value();
 			if (workspace) workspace->insertToplevel(toplevel);
+		}
+
+		// Prune ghost toplevels that closed before or without a matching closewindow event.
+		auto removedToplevels = QVector<HyprlandToplevel*>();
+		for (auto* toplevel: mList) {
+			if (!seenAddresses.contains(toplevel->address())) {
+				removedToplevels.push_back(toplevel);
+			}
+		}
+
+		for (auto* toplevel: removedToplevels) {
+			if (auto* ws = toplevel->bindableWorkspace().value()) {
+				ws->removeToplevel(toplevel);
+			}
+			this->mToplevels.removeObject(toplevel);
+			delete toplevel;
 		}
 	});
 }

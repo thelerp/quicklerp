@@ -42,6 +42,7 @@ private:
 	HyprlandScreencopyManager* manager;
 	buffer::WlBufferRequest request;
 	bool copiedFirstFrame = false;
+	quint8 backbufferFailures = 0;
 
 	toplevel::wlr::ToplevelHandle* handle;
 	bool paintCursors;
