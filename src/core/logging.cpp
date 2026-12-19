@@ -126,7 +126,7 @@ void LogMessage::formatMessage(
 
 	if (timestamp) {
 		if (color) stream << "\033[90m";
-		stream << msg.time.toString("yyyy-MM-dd hh:mm:ss.zzz");
+		stream << msg.time().toString("yyyy-MM-dd hh:mm:ss.zzz");
 	}
 
 	if (msg.category == "quickshell.bare") {
@@ -233,7 +233,11 @@ void LogManager::messageHandler(
 		self->stdoutStream << Qt::endl;
 	}
 
-	emit self->logMessage(message, display);
+	if (self->threadLogging && self->threadLogging->isQueuedMode()) {
+		self->threadLogging->enqueue(std::move(message), display);
+	} else {
+		emit self->logMessage(message, display);
+	}
 }
 
 void LogManager::filterCategory(QLoggingCategory* category) {
@@ -374,6 +378,57 @@ CategoryFilter LogManager::getFilter(QLatin1StringView category) {
 	return this->allFilters.value(category);
 }
 
+ThreadLogging::~ThreadLogging() {
+	if (this->detailedFlushTimer) {
+		this->detailedFlushTimer->stop();
+	}
+	this->drainQueue();
+	this->flushDetailed();
+}
+
+void ThreadLogging::enqueue(LogMessage&& msg, bool showInSparse) {
+	bool needWake = false;
+	{
+		QMutexLocker lock(&this->queueMutex);
+		this->pendingQueue.push_back(PendingLog {.msg = std::move(msg), .showInSparse = showInSparse});
+		if (!this->drainScheduled) {
+			this->drainScheduled = true;
+			needWake = true;
+		}
+	}
+	if (needWake) {
+		QMetaObject::invokeMethod(this, &ThreadLogging::drainQueue, Qt::QueuedConnection);
+	}
+}
+
+void ThreadLogging::drainQueue() {
+	QVector<PendingLog> batch;
+	{
+		QMutexLocker lock(&this->queueMutex);
+		if (this->pendingQueue.isEmpty()) {
+			this->drainScheduled = false;
+			return;
+		}
+		batch.swap(this->pendingQueue);
+		this->drainScheduled = false;
+	}
+	for (const auto& entry: batch) {
+		this->onMessage(entry.msg, entry.showInSparse);
+	}
+}
+
+void ThreadLogging::flushDetailed() {
+	if (this->detailedWriter.bufferedSize() == 0) return;
+	if (!this->detailedWriter.flush()) {
+		this->detailedWriter.setDevice(nullptr);
+		if (this->detailedFile) {
+			this->detailedFile->close();
+			this->detailedFile = nullptr;
+			qCCritical(logLogging) << "Detailed logger failed to write. Ending detailed logs.";
+		}
+	}
+}
+
 void ThreadLogging::init() {
 	auto logMfd = memfd_create("quickshell:logs", 0);
 
@@ -505,6 +560,7 @@ void ThreadLogging::initFs() {
 	}
 
 	if (detailedFile) {
+		this->flushDetailed();
 		auto* oldFile = this->detailedFile;
 		if (oldFile) {
 			oldFile->seek(0);
@@ -533,16 +589,30 @@ void ThreadLogging::initFs() {
 
 	qCDebug(logLogging) << "Switched logging to disk logs.";
 
+	if (!this->detailedFlushTimer) {
+		this->detailedFlushTimer = new QTimer(this);
+		this->detailedFlushTimer->setSingleShot(true);
+		this->detailedFlushTimer->setInterval(50);
+		QObject::connect(
+		    this->detailedFlushTimer,
+		    &QTimer::timeout,
+		    this,
+		    &ThreadLogging::flushDetailed
+		);
+		if (auto* app = QCoreApplication::instance()) {
+			QObject::connect(app, &QCoreApplication::aboutToQuit, this, [this]() {
+				this->drainQueue();
+				this->flushDetailed();
+			});
+		}
+	}
+
+	// Publish queuedMode before disconnecting the direct signal so concurrent
+	// threads cannot lose messages between disconnect and flag activation.
+	this->queuedMode.store(true, std::memory_order_release);
+
 	auto* logManager = LogManager::instance();
 	QObject::disconnect(logManager, &LogManager::logMessage, this, &ThreadLogging::onMessage);
-
-	QObject::connect(
-	    logManager,
-	    &LogManager::logMessage,
-	    this,
-	    &ThreadLogging::onMessage,
-	    Qt::QueuedConnection
-	);
 
 	qCDebug(logLogging) << "Switched threaded logger to queued event loop connection.";
 }
@@ -554,7 +624,11 @@ void ThreadLogging::onMessage(const LogMessage& msg, bool showInSparse) {
 		this->fileStream << Qt::endl;
 	}
 
-	if (!this->detailedWriter.write(msg) || (this->detailedFile && !this->detailedFile->flush())) {
+	const bool urgent = msg.type == QtWarningMsg || msg.type == QtCriticalMsg
+	                 || msg.type == QtFatalMsg || !this->detailedFlushTimer;
+	const bool flushNow = urgent || this->detailedWriter.bufferedSize() >= 4096;
+
+	if (!this->detailedWriter.write(msg, flushNow)) {
 		this->detailedWriter.setDevice(nullptr);
 
 		if (this->detailedFile) {
@@ -562,6 +636,8 @@ void ThreadLogging::onMessage(const LogMessage& msg, bool showInSparse) {
 			this->detailedFile = nullptr;
 			qCCritical(logLogging) << "Detailed logger failed to write. Ending detailed logs.";
 		}
+	} else if (!flushNow && !this->detailedFlushTimer->isActive()) {
+		this->detailedFlushTimer->start();
 	}
 }
 
@@ -665,7 +741,12 @@ bool EncodedLogReader::readHeader(bool* success, quint8* version, quint8* reader
 	return true;
 }
 
-bool EncodedLogWriter::write(const LogMessage& message) {
+bool EncodedLogWriter::flush() {
+	if (!this->buffer.hasDevice() || this->buffer.bufferedSize() == 0) return true;
+	return this->buffer.flush();
+}
+
+bool EncodedLogWriter::write(const LogMessage& message, bool flushImmediately) {
 	if (!this->buffer.hasDevice()) return false;
 
 	LogMessage* prevMessage = nullptr;
@@ -674,27 +755,31 @@ bool EncodedLogWriter::write(const LogMessage& message) {
 	// If its a dupe, save memory by reusing the buffer of the first message and letting
 	// the new one be deallocated.
 	auto body = prevMessage ? prevMessage->body : message.body;
-	this->recentMessages.emplace(message.type, message.category, body, message.time);
+	this->recentMessages.emplace(message.type, message.category, body, message.msecsSinceEpoch);
+
+	const qint64 messageSecs = message.msecsSinceEpoch / 1000;
+	const qint64 secondDelta = messageSecs - this->lastMessageSecs;
 
 	if (index != -1) {
-		auto secondDelta = this->lastMessageTime.secsTo(message.time);
-
-		if (secondDelta < 16 && index < 16) {
+		if (secondDelta >= 0 && secondDelta < 16 && index < 16) {
 			this->writeOp(EncodedLogOpcode::RecentMessageShort);
 			this->buffer.writeU8(index | (secondDelta << 4));
 		} else {
 			this->writeOp(EncodedLogOpcode::RecentMessageLong);
 			this->buffer.writeU8(index);
-			this->writeVarInt(secondDelta);
+			this->writeVarInt(static_cast<quint32>(std::max<qint64>(0, secondDelta)));
 		}
 
-		goto finish;
+		// Reader advances lastMessageSecs by max(0, secondDelta); mirror that clamp
+		// so out-of-order timestamps never introduce cumulative drift.
+		this->lastMessageSecs = std::max(this->lastMessageSecs, messageSecs);
+		return flushImmediately ? this->buffer.flush() : true;
 	} else {
 		auto categoryId = this->getOrCreateCategory(message.category);
 		this->writeVarInt(categoryId);
 
-		auto writeFullTimestamp = [this, &message]() {
-			this->buffer.writeU64(message.time.toSecsSinceEpoch());
+		auto writeFullTimestamp = [this, messageSecs]() {
+			this->buffer.writeU64(static_cast<quint64>(messageSecs));
 		};
 
 		if (message.type == QtFatalMsg) {
@@ -703,22 +788,21 @@ bool EncodedLogWriter::write(const LogMessage& message) {
 		} else {
 			quint8 field = compressedTypeOf(message.type);
 
-			auto secondDelta = this->lastMessageTime.secsTo(message.time);
-			if (secondDelta >= 0x1d) {
+			if (secondDelta < 0 || secondDelta >= 0x1d) {
 				// 0x1d = followed by delta int
 				// 0x1e = followed by epoch delta int
-				field |= (secondDelta < 0xffff ? 0x1d : 0x1e) << 3;
+				field |= (secondDelta >= 0 && secondDelta < 0xffff ? 0x1d : 0x1e) << 3;
 			} else {
 				field |= secondDelta << 3;
 			}
 
 			this->buffer.writeU8(field);
 
-			if (secondDelta >= 0x1d) {
-				if (secondDelta > 0xffff) {
+			if (secondDelta < 0 || secondDelta >= 0x1d) {
+				if (secondDelta < 0 || secondDelta >= 0xffff) {
 					writeFullTimestamp();
 				} else {
-					this->writeVarInt(secondDelta);
+					this->writeVarInt(static_cast<quint32>(secondDelta));
 				}
 			}
 		}
@@ -726,10 +810,8 @@ bool EncodedLogWriter::write(const LogMessage& message) {
 		this->writeString(message.body);
 	}
 
-finish:
-	// copy with second precision
-	this->lastMessageTime = QDateTime::fromSecsSinceEpoch(message.time.toSecsSinceEpoch());
-	return this->buffer.flush();
+	this->lastMessageSecs = messageSecs;
+	return flushImmediately ? this->buffer.flush() : true;
 }
 
 bool EncodedLogReader::read(LogMessage* slot) {
@@ -760,8 +842,8 @@ start:
 
 			if (index >= this->recentMessages.size()) return false;
 			*slot = this->recentMessages.at(index);
-			this->lastMessageTime = this->lastMessageTime.addSecs(static_cast<qint64>(secondDelta));
-			slot->time = this->lastMessageTime;
+			this->lastMessageSecs += static_cast<qint64>(secondDelta);
+			slot->msecsSinceEpoch = this->lastMessageSecs * 1000;
 		}
 	} else {
 		auto categoryId = next - EncodedLogOpcode::BeginCategories;
@@ -792,14 +874,16 @@ start:
 
 		if (needsTimeRead) {
 			if (!this->reader.readU64(&secondDelta)) return false;
+			this->lastMessageSecs = static_cast<qint64>(secondDelta);
+		} else {
+			this->lastMessageSecs += static_cast<qint64>(secondDelta);
 		}
-
-		this->lastMessageTime = this->lastMessageTime.addSecs(static_cast<qint64>(secondDelta));
 
 		QByteArray body;
 		if (!this->readString(&body)) return false;
 
-		*slot = LogMessage(msgType, QLatin1StringView(category.first), body, this->lastMessageTime);
+		*slot =
+		    LogMessage(msgType, QLatin1StringView(category.first), body, this->lastMessageSecs * 1000);
 		slot->readCategoryId = categoryId;
 	}
 

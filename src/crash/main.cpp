@@ -97,12 +97,12 @@ QString readRecentLogs(int logFd, int maxLines, qint64 maxAgeSecs) {
 	}
 
 	// Filter to only messages within maxAgeSecs of the newest message
-	auto cutoff = tail.at(0).time.addSecs(-maxAgeSecs);
+	const qint64 cutoffMs = tail.at(0).msecsSinceEpoch - static_cast<qint64>(maxAgeSecs) * 1000;
 
 	QString result;
 	auto stream = QTextStream(&result);
 	for (auto i = tail.size() - 1; i != -1; i--) {
-		if (tail.at(i).time < cutoff) continue;
+		if (tail.at(i).msecsSinceEpoch < cutoffMs) continue;
 		qs::log::LogMessage::formatMessage(stream, tail.at(i), false, true);
 		stream << '\n';
 	}

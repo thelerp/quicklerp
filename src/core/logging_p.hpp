@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <utility>
 
 #include <qbytearrayview.h>
@@ -6,10 +7,13 @@
 #include <qfile.h>
 #include <qfilesystemwatcher.h>
 #include <qlogging.h>
+#include <qmutex.h>
 #include <qobject.h>
 #include <qthread.h>
+#include <qtimer.h>
 #include <qtmetamacros.h>
 #include <qtypes.h>
+#include <qvector.h>
 
 #include "logging.hpp"
 #include "logging_qtprivate.hpp"
@@ -39,6 +43,7 @@ public:
 	void setDevice(QIODevice* device);
 	[[nodiscard]] bool hasDevice() const;
 	[[nodiscard]] bool flush();
+	[[nodiscard]] qsizetype bufferedSize() const { return this->buffer.size(); }
 	void writeBytes(const char* data, qsizetype length);
 	void writeU8(quint8 data);
 	void writeU16(quint16 data);
@@ -71,7 +76,9 @@ class EncodedLogWriter {
 public:
 	void setDevice(QIODevice* target);
 	[[nodiscard]] bool writeHeader();
-	[[nodiscard]] bool write(const LogMessage& message);
+	[[nodiscard]] bool write(const LogMessage& message, bool flushImmediately = true);
+	[[nodiscard]] bool flush();
+	[[nodiscard]] qsizetype bufferedSize() const { return this->buffer.bufferedSize(); }
 
 private:
 	void writeOp(EncodedLogOpcode opcode);
@@ -84,7 +91,7 @@ private:
 	QHash<QLatin1StringView, quint16> categories;
 	quint16 nextCategory = EncodedLogOpcode::BeginCategories;
 
-	QDateTime lastMessageTime = QDateTime::fromSecsSinceEpoch(0);
+	qint64 lastMessageSecs = 0;
 	HashBuffer<LogMessage> recentMessages {256};
 };
 
@@ -103,7 +110,7 @@ private:
 
 	DeviceReader reader;
 	QVector<QPair<QByteArray, CategoryFilter>> categories;
-	QDateTime lastMessageTime = QDateTime::fromSecsSinceEpoch(0);
+	qint64 lastMessageSecs = 0;
 	RingBuffer<LogMessage> recentMessages {256};
 };
 
@@ -112,21 +119,38 @@ class ThreadLogging: public QObject {
 
 public:
 	explicit ThreadLogging(QObject* parent): QObject(parent) {}
+	~ThreadLogging() override;
 
 	void init();
 	void setupFileLogging();
+	[[nodiscard]] bool isQueuedMode() const {
+		return this->queuedMode.load(std::memory_order_acquire);
+	}
+	void enqueue(LogMessage&& msg, bool showInSparse);
 
 public slots:
 	void initFs();
 
 private slots:
 	void onMessage(const qs::log::LogMessage& msg, bool showInSparse);
+	void drainQueue();
+	void flushDetailed();
 
 private:
+	struct PendingLog {
+		LogMessage msg;
+		bool showInSparse = false;
+	};
+
 	QFile* file = nullptr;
 	QTextStream fileStream;
 	QFile* detailedFile = nullptr;
 	EncodedLogWriter detailedWriter;
+	QTimer* detailedFlushTimer = nullptr;
+	QMutex queueMutex;
+	QVector<PendingLog> pendingQueue;
+	std::atomic<bool> queuedMode {false};
+	bool drainScheduled = false;
 };
 
 class LogFollower;

@@ -27,17 +27,21 @@ struct LogMessage {
 	    QtMsgType type,
 	    QLatin1StringView category,
 	    QByteArray body,
-	    QDateTime time = QDateTime::currentDateTime()
+	    qint64 msecsSinceEpoch = QDateTime::currentMSecsSinceEpoch()
 	)
 	    : type(type)
-	    , time(std::move(time))
+	    , msecsSinceEpoch(msecsSinceEpoch)
 	    , category(category)
 	    , body(std::move(body)) {}
+
+	[[nodiscard]] QDateTime time() const {
+		return QDateTime::fromMSecsSinceEpoch(this->msecsSinceEpoch);
+	}
 
 	bool operator==(const LogMessage& other) const;
 
 	QtMsgType type = QtDebugMsg;
-	QDateTime time;
+	qint64 msecsSinceEpoch = 0;
 	QLatin1StringView category;
 	QByteArray body;
 	quint16 readCategoryId = 0;
