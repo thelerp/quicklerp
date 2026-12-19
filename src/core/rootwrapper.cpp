@@ -20,6 +20,7 @@
 #include "qmlglobal.hpp"
 #include "scan.hpp"
 #include "shared_render_loop.hpp"
+#include "systemd_watchdog.hpp"
 #include "toolsupport.hpp"
 
 RootWrapper::RootWrapper(QString rootPath, QString shellId)
@@ -182,6 +183,7 @@ void RootWrapper::reloadGraph(bool hard) {
 	this->generation = generation;
 
 	qInfo() << "Configuration Loaded";
+	qs::core::notifySystemdReadyAndStartWatchdog();
 	if (qEnvironmentVariableIntValue("QS_NO_WATCH") == 1) {
 		this->generation->scanner.fileHashes.clear();
 		this->generation->scanner.fileHashes.squeeze();
