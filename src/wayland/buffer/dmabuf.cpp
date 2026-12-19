@@ -25,6 +25,8 @@
 #include <qloggingcategory.h>
 #include <qopenglcontext.h>
 #include <qopenglcontext_platform.h>
+#include <qopenglfunctions.h>
+#include <qopenglshaderprogram.h>
 #include <qpair.h>
 #include <qquickwindow.h>
 #include <qscopeguard.h>
@@ -886,35 +888,156 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTexture(QQuickWindow* window) const {
 	return this->createQsgTextureGl(window);
 }
 
-WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const {
-	static auto* glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
-	    eglGetProcAddress("glEGLImageTargetTexture2DOES")
+namespace {
+
+bool isOpaqueDrmFormat(uint32_t format) {
+	switch (format) {
+	case DRM_FORMAT_XRGB8888:
+	case DRM_FORMAT_XBGR8888:
+	case DRM_FORMAT_RGBX8888:
+	case DRM_FORMAT_BGRX8888:
+	case DRM_FORMAT_XRGB2101010:
+	case DRM_FORMAT_XBGR2101010:
+	case DRM_FORMAT_RGBX1010102:
+	case DRM_FORMAT_BGRX1010102:
+	case DRM_FORMAT_RGB565:
+	case DRM_FORMAT_BGR565:
+	case DRM_FORMAT_RGB888:
+	case DRM_FORMAT_BGR888: return true;
+	default: return false;
+	}
+}
+
+bool readTextureViaBlit(
+    QOpenGLFunctions* gl,
+    GLuint srcTex,
+    const QSize& srcSize,
+    const QRect& bufRect,
+    QImage& out
+) {
+	GLuint dstTex = 0;
+	GLuint dstFbo = 0;
+	gl->glGenTextures(1, &dstTex);
+	gl->glGenFramebuffers(1, &dstFbo);
+
+	auto cleanup = qScopeGuard([&] {
+		if (dstFbo) gl->glDeleteFramebuffers(1, &dstFbo);
+		if (dstTex) gl->glDeleteTextures(1, &dstTex);
+	});
+
+	gl->glBindTexture(GL_TEXTURE_2D, dstTex);
+	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	gl->glTexImage2D(
+	    GL_TEXTURE_2D,
+	    0,
+	    GL_RGBA,
+	    bufRect.width(),
+	    bufRect.height(),
+	    0,
+	    GL_RGBA,
+	    GL_UNSIGNED_BYTE,
+	    nullptr
 	);
 
-	if (!glEGLImageTargetTexture2DOES) {
-		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: "
-		                        "glEGLImageTargetTexture2DOES is missing.";
-		return nullptr;
+	gl->glBindFramebuffer(GL_FRAMEBUFFER, dstFbo);
+	gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dstTex, 0);
+	if (gl->glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+		return false;
 	}
 
-	auto* context = QOpenGLContext::currentContext();
-	if (!context) {
-		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No GL context.";
-		return nullptr;
+	QOpenGLShaderProgram prog;
+	static constexpr const char* kVert = R"(
+		attribute vec2 aPos;
+		attribute vec2 aUv;
+		varying vec2 vUv;
+		void main() {
+			vUv = aUv;
+			gl_Position = vec4(aPos, 0.0, 1.0);
+		}
+	)";
+	static constexpr const char* kFrag = R"(
+		uniform sampler2D uTex;
+		varying vec2 vUv;
+		void main() {
+			gl_FragColor = texture2D(uTex, vUv);
+		}
+	)";
+	if (!prog.addShaderFromSourceCode(QOpenGLShader::Vertex, kVert)
+	    || !prog.addShaderFromSourceCode(QOpenGLShader::Fragment, kFrag) || !prog.link())
+	{
+		return false;
 	}
 
-	auto* qEglContext = context->nativeInterface<QNativeInterface::QEGLContext>();
-	if (!qEglContext) {
-		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL context.";
-		return nullptr;
-	}
+	GLint prevViewport[4] = {0, 0, 0, 0};
+	GLint prevProg = 0;
+	GLint prevActiveTex = GL_TEXTURE0;
+	GLboolean prevBlend = GL_FALSE;
+	GLboolean prevScissor = GL_FALSE;
+	GLboolean prevDepth = GL_FALSE;
+	GLboolean prevCull = GL_FALSE;
+	gl->glGetIntegerv(GL_VIEWPORT, prevViewport);
+	gl->glGetIntegerv(GL_CURRENT_PROGRAM, &prevProg);
+	gl->glGetIntegerv(GL_ACTIVE_TEXTURE, &prevActiveTex);
+	prevBlend = gl->glIsEnabled(GL_BLEND);
+	prevScissor = gl->glIsEnabled(GL_SCISSOR_TEST);
+	prevDepth = gl->glIsEnabled(GL_DEPTH_TEST);
+	prevCull = gl->glIsEnabled(GL_CULL_FACE);
 
-	auto* display = qEglContext->display();
-	if (!display || display == EGL_NO_DISPLAY) {
-		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL display.";
-		return nullptr;
-	}
+	auto restoreState = qScopeGuard([&] {
+		gl->glUseProgram(static_cast<GLuint>(prevProg));
+		gl->glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+		gl->glActiveTexture(static_cast<GLenum>(prevActiveTex));
+		if (prevBlend) gl->glEnable(GL_BLEND);
+		else gl->glDisable(GL_BLEND);
+		if (prevScissor) gl->glEnable(GL_SCISSOR_TEST);
+		else gl->glDisable(GL_SCISSOR_TEST);
+		if (prevDepth) gl->glEnable(GL_DEPTH_TEST);
+		else gl->glDisable(GL_DEPTH_TEST);
+		if (prevCull) gl->glEnable(GL_CULL_FACE);
+		else gl->glDisable(GL_CULL_FACE);
+	});
 
+	gl->glDisable(GL_BLEND);
+	gl->glDisable(GL_SCISSOR_TEST);
+	gl->glDisable(GL_DEPTH_TEST);
+	gl->glDisable(GL_CULL_FACE);
+	gl->glViewport(0, 0, bufRect.width(), bufRect.height());
+
+	const float u0 = static_cast<float>(bufRect.x()) / static_cast<float>(srcSize.width());
+	const float v0 = static_cast<float>(bufRect.y()) / static_cast<float>(srcSize.height());
+	const float u1 =
+	    static_cast<float>(bufRect.x() + bufRect.width()) / static_cast<float>(srcSize.width());
+	const float v1 =
+	    static_cast<float>(bufRect.y() + bufRect.height()) / static_cast<float>(srcSize.height());
+
+	const GLfloat pos[8] = {-1.f, -1.f, 1.f, -1.f, -1.f, 1.f, 1.f, 1.f};
+	const GLfloat uv[8] = {u0, v0, u1, v0, u0, v1, u1, v1};
+
+	prog.bind();
+	gl->glActiveTexture(GL_TEXTURE0);
+	gl->glBindTexture(GL_TEXTURE_2D, srcTex);
+	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	gl->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	prog.setUniformValue("uTex", 0);
+
+	const int posLoc = prog.attributeLocation("aPos");
+	const int uvLoc = prog.attributeLocation("aUv");
+	gl->glEnableVertexAttribArray(static_cast<GLuint>(posLoc));
+	gl->glEnableVertexAttribArray(static_cast<GLuint>(uvLoc));
+	gl->glVertexAttribPointer(static_cast<GLuint>(posLoc), 2, GL_FLOAT, GL_FALSE, 0, pos);
+	gl->glVertexAttribPointer(static_cast<GLuint>(uvLoc), 2, GL_FLOAT, GL_FALSE, 0, uv);
+	gl->glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+	gl->glDisableVertexAttribArray(static_cast<GLuint>(posLoc));
+	gl->glDisableVertexAttribArray(static_cast<GLuint>(uvLoc));
+
+	gl->glReadPixels(0, 0, bufRect.width(), bufRect.height(), GL_RGBA, GL_UNSIGNED_BYTE, out.bits());
+	return gl->glGetError() == GL_NO_ERROR;
+}
+
+} // namespace
+
+EGLImage WlDmaBuffer::createEglImage(EGLDisplay display) const {
 	// Ref https://github.com/hyprwm/hyprlock/blob/da1d076d849fc0f298c1d287bddd04802bf7d0f9/src/renderer/Screencopy.cpp#L194
 	struct AttribNameSet {
 		EGLAttrib fd;
@@ -966,7 +1089,7 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const 
 	if (this->planeCount > 4) {
 		qCWarning(logDmabuf) << "Could not create EGL attrib array with more than 4 planes. Count:"
 		                     << this->planeCount;
-		return nullptr;
+		return EGL_NO_IMAGE;
 	}
 
 	for (auto i = 0; i != this->planeCount; i++) {
@@ -998,8 +1121,143 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const 
 
 	if (eglImage == EGL_NO_IMAGE) {
 		qCWarning(logDmabuf) << "Failed to create EGL image, error:" << Qt::hex << eglGetError();
+	}
+	return eglImage;
+}
+
+QImage WlDmaBuffer::readImage(const QRect& cropRect) const {
+	const QSize bufSize = this->size();
+	const QRect bufRect = mapDisplayRectToBuffer(cropRect, bufSize, this->transform);
+	if (bufRect.isEmpty()) return {};
+
+	static auto* glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+	    eglGetProcAddress("glEGLImageTargetTexture2DOES")
+	);
+	if (!glEGLImageTargetTexture2DOES) {
+		qCWarning(logDmabuf) << "Failed to read WlDmaBuffer: glEGLImageTargetTexture2DOES is missing.";
+		return {};
+	}
+
+	auto* context = QOpenGLContext::currentContext();
+	if (!context) {
+		qCWarning(logDmabuf) << "Failed to read WlDmaBuffer: No current GL context.";
+		return {};
+	}
+
+	auto* qEglContext = context->nativeInterface<QNativeInterface::QEGLContext>();
+	if (!qEglContext) {
+		qCWarning(logDmabuf) << "Failed to read WlDmaBuffer: No EGL context.";
+		return {};
+	}
+
+	auto* display = qEglContext->display();
+	if (!display || display == EGL_NO_DISPLAY) {
+		qCWarning(logDmabuf) << "Failed to read WlDmaBuffer: No EGL display.";
+		return {};
+	}
+
+	auto* eglImage = this->createEglImage(display);
+	if (eglImage == EGL_NO_IMAGE) return {};
+
+	auto* gl = context->functions();
+
+	GLint prevFbo = 0;
+	GLint prevTex = 0;
+	GLint prevPackAlign = 4;
+	GLint prevPackRowLen = 0;
+	const bool hasPackRowLength = !context->isOpenGLES() || context->format().majorVersion() >= 3;
+	constexpr GLenum kPackRowLength = 0x0D02; // GL_PACK_ROW_LENGTH
+	gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+	gl->glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+	gl->glGetIntegerv(GL_PACK_ALIGNMENT, &prevPackAlign);
+	if (hasPackRowLength) gl->glGetIntegerv(kPackRowLength, &prevPackRowLen);
+
+	GLuint glTexture = 0;
+	GLuint fbo = 0;
+	auto cleanup = qScopeGuard([&] {
+		gl->glPixelStorei(GL_PACK_ALIGNMENT, prevPackAlign);
+		if (hasPackRowLength) gl->glPixelStorei(kPackRowLength, prevPackRowLen);
+		gl->glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(prevFbo));
+		gl->glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(prevTex));
+		if (fbo) gl->glDeleteFramebuffers(1, &fbo);
+		if (glTexture) gl->glDeleteTextures(1, &glTexture);
+		eglDestroyImage(display, eglImage);
+	});
+
+	gl->glGenTextures(1, &glTexture);
+	gl->glBindTexture(GL_TEXTURE_2D, glTexture);
+	glEGLImageTargetTexture2DOES(GL_TEXTURE_2D, eglImage);
+
+	const auto imgFmt =
+	    isOpaqueDrmFormat(this->format) ? QImage::Format_RGBX8888 : QImage::Format_RGBA8888;
+	QImage raw(bufRect.size(), imgFmt);
+	if (raw.isNull()) return {};
+
+	gl->glPixelStorei(GL_PACK_ALIGNMENT, 4);
+	if (hasPackRowLength) gl->glPixelStorei(kPackRowLength, 0);
+
+	gl->glGenFramebuffers(1, &fbo);
+	gl->glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+	gl->glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, glTexture, 0);
+
+	bool ok = false;
+	if (gl->glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+		while (gl->glGetError() != GL_NO_ERROR) {}
+		gl->glReadPixels(
+		    bufRect.x(),
+		    bufRect.y(),
+		    bufRect.width(),
+		    bufRect.height(),
+		    GL_RGBA,
+		    GL_UNSIGNED_BYTE,
+		    raw.bits()
+		);
+		ok = (gl->glGetError() == GL_NO_ERROR);
+	}
+
+	if (!ok) {
+		ok = readTextureViaBlit(gl, glTexture, bufSize, bufRect, raw);
+	}
+
+	if (!ok) {
+		qCWarning(logDmabuf) << "Failed to read pixels from WlDmaBuffer" << this;
+		return {};
+	}
+
+	return applyBufferTransform(raw, this->transform);
+}
+
+WlBufferQSGTexture* WlDmaBuffer::createQsgTextureGl(QQuickWindow* window) const {
+	static auto* glEGLImageTargetTexture2DOES = reinterpret_cast<PFNGLEGLIMAGETARGETTEXTURE2DOESPROC>(
+	    eglGetProcAddress("glEGLImageTargetTexture2DOES")
+	);
+
+	if (!glEGLImageTargetTexture2DOES) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: "
+		                        "glEGLImageTargetTexture2DOES is missing.";
 		return nullptr;
 	}
+
+	auto* context = QOpenGLContext::currentContext();
+	if (!context) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No GL context.";
+		return nullptr;
+	}
+
+	auto* qEglContext = context->nativeInterface<QNativeInterface::QEGLContext>();
+	if (!qEglContext) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL context.";
+		return nullptr;
+	}
+
+	auto* display = qEglContext->display();
+	if (!display || display == EGL_NO_DISPLAY) {
+		qCWarning(logDmabuf) << "Failed to create QSG texture from WlDmaBuffer: No EGL display.";
+		return nullptr;
+	}
+
+	auto* eglImage = this->createEglImage(display);
+	if (eglImage == EGL_NO_IMAGE) return nullptr;
 
 	window->beginExternalCommands();
 	GLuint glTexture = 0;

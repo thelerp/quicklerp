@@ -158,6 +158,8 @@ public:
 
 	[[nodiscard]] bool isCompatible(const WlBufferRequest& request) const override;
 	[[nodiscard]] WlBufferQSGTexture* createQsgTexture(QQuickWindow* window) const override;
+	[[nodiscard]] bool needsRenderThreadForRead() const override { return true; }
+	[[nodiscard]] QImage readImage(const QRect& cropRect = {}) const override;
 
 private:
 	WlDmaBuffer() noexcept = default;
@@ -182,6 +184,7 @@ private:
 	friend class LinuxDmabufManager;
 	friend QDebug& operator<<(QDebug& debug, const WlDmaBuffer* buffer);
 
+	[[nodiscard]] EGLImage createEglImage(EGLDisplay display) const;
 	[[nodiscard]] WlBufferQSGTexture* createQsgTextureGl(QQuickWindow* window) const;
 	[[nodiscard]] WlBufferQSGTexture* createQsgTextureVulkan(QQuickWindow* window) const;
 };
