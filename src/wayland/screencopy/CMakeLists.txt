@@ -1,4 +1,5 @@
 qt_add_library(quickshell-wayland-screencopy STATIC
+	capture.cpp
 	manager.cpp
 	view.cpp
 )
