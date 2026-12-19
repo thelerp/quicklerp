@@ -37,6 +37,7 @@ struct WlBufferTransform {
 
 	WlBufferTransform() = default;
 	WlBufferTransform(uint8_t transform): transform(static_cast<Transform>(transform)) {}
+	[[nodiscard]] bool operator==(const WlBufferTransform&) const = default;
 
 	[[nodiscard]] int degrees() const { return 90 * (this->transform & 0b11111011); }
 	[[nodiscard]] bool flip() const { return this->transform & 0b00000100; }

@@ -4,9 +4,11 @@
 
 #include <qcontainerfwd.h>
 #include <qquickwindow.h>
+#include <qrect.h>
 #include <qsgimagenode.h>
 #include <qsgnode.h>
 #include <qsgtexture.h>
+#include <qsize.h>
 #include <qvectornd.h>
 
 #include "manager.hpp"
@@ -46,6 +48,10 @@ private:
 	QQuickWindow* window;
 	QSGImageNode* imageNode = nullptr;
 	QSGTexture::Filtering filtering = QSGTexture::Nearest;
+	QRectF lastRect;
+	QSize lastBufferSize;
+	WlBufferTransform lastTransform;
+	bool hasGeometry = false;
 	BufferSlot buffer1;
 	BufferSlot buffer2;
 	bool presentSecondBuffer = false;

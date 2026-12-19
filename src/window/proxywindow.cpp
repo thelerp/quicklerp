@@ -195,6 +195,10 @@ void ProxyWindowBase::deleteWindow(bool keepItemOwnership) {
 ProxiedWindow* ProxyWindowBase::disownWindow(bool keepItemOwnership) {
 	if (this->window == nullptr) return nullptr;
 
+	this->mHasAppliedMask = false;
+	this->mLastAppliedMask = QRegion();
+	this->mLastAppliedTransparent = false;
+
 	QObject::disconnect(this->window, nullptr, this, nullptr);
 
 	if (!keepItemOwnership) {
@@ -734,8 +738,16 @@ void ProxyWindowBase::applyInputMask() {
 		mask = this->mMask->applyTo(QRect(0, 0, this->width(), this->height()));
 	}
 
-	this->window->setFlag(Qt::WindowTransparentForInput, this->mMask != nullptr && mask.isEmpty());
-	this->window->setMask(mask);
+	const bool transparent = this->mMask != nullptr && mask.isEmpty();
+	if (!this->mHasAppliedMask || transparent != this->mLastAppliedTransparent
+	    || mask != this->mLastAppliedMask)
+	{
+		this->window->setFlag(Qt::WindowTransparentForInput, transparent);
+		this->window->setMask(mask);
+		this->mLastAppliedMask = mask;
+		this->mLastAppliedTransparent = transparent;
+		this->mHasAppliedMask = true;
+	}
 
 	this->pendingPolish.inputMask = false;
 }

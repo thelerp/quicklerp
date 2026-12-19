@@ -207,6 +207,10 @@ protected:
 		bool inputMask : 1 = false;
 	} pendingPolish;
 
+	QRegion mLastAppliedMask;
+	bool mLastAppliedTransparent = false;
+	bool mHasAppliedMask = false;
+
 	Q_OBJECT_BINDABLE_PROPERTY_WITH_ARGS(
 	    ProxyWindowBase,
 	    qint32,

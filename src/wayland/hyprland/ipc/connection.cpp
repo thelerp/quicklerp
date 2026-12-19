@@ -133,7 +133,7 @@ void HyprlandIpc::eventSocketReady() {
 	while (true) {
 		this->eventReader.startTransaction();
 		auto rawEvent = this->eventReader.readUntil('\n');
-		if (!this->eventReader.commitTransaction()) return;
+		if (!this->eventReader.commitTransaction()) break;
 
 		rawEvent.chop(1); // remove trailing \n
 		auto splitIdx = rawEvent.indexOf(">>");
@@ -149,6 +149,18 @@ void HyprlandIpc::eventSocketReady() {
 		this->event.data = data;
 		this->onEvent(&this->event);
 		emit this->rawEvent(&this->event);
+	}
+
+	if (!this->pendingCreatedWorkspaces.isEmpty()) {
+		bool needsRefresh = false;
+		for (const auto& ws: this->pendingCreatedWorkspaces) {
+			if (ws && ws->bindableMonitor().value() == nullptr) {
+				needsRefresh = true;
+				break;
+			}
+		}
+		this->pendingCreatedWorkspaces.clear();
+		if (needsRefresh) this->refreshWorkspaces(false);
 	}
 }
 
@@ -381,7 +393,7 @@ void HyprlandIpc::onEvent(HyprlandIpcEvent* event) {
 		workspace->updateInitial(address, name);
 
 		if (!existed) {
-			this->refreshWorkspaces(false);
+			this->pendingCreatedWorkspaces.push_back(workspace);
 			this->mWorkspaces.insertObjectSorted(workspace, &HyprlandIpc::compareWorkspaces);
 		}
 	} else if (event->name == "destroyworkspacev2") {
@@ -500,13 +512,6 @@ void HyprlandIpc::onEvent(HyprlandIpcEvent* event) {
 		workspace->updateInitial(newAddress, name);
 		this->mWorkspaces.insertObjectSorted(workspace, &HyprlandIpc::compareWorkspaces);
 	} else if (event->name == "fullscreen") {
-		if (auto* workspace = this->bFocusedWorkspace.value()) {
-			workspace->bindableHasFullscreen().setValue(event->data == "1");
-		}
-
-		// In theory knowing the current workspace would be enough to determine where
-		// the fullscreen state changed, but this falls apart if you move a fullscreen
-		// window between workspaces.
 		this->refreshWorkspaces(false);
 	} else if (event->name == "openwindow") {
 		auto args = event->parseView(4);
@@ -594,6 +599,9 @@ void HyprlandIpc::onEvent(HyprlandIpcEvent* event) {
 
 		if (oldWorkspace) {
 			oldWorkspace->removeToplevel(toplevel);
+			if (oldWorkspace->bindableHasFullscreen().value()) {
+				this->refreshWorkspaces(false);
+			}
 		}
 
 		workspace->insertToplevel(toplevel);

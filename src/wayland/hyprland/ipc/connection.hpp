@@ -7,6 +7,7 @@
 #include <qhash.h>
 #include <qlocalsocket.h>
 #include <qobject.h>
+#include <qpointer.h>
 #include <qproperty.h>
 #include <qqmlintegration.h>
 #include <qtmetamacros.h>
@@ -144,6 +145,7 @@ private:
 	bool requestingWorkspaces = false;
 	bool requestingToplevels = false;
 	bool monitorsRequested = false;
+	QVector<QPointer<HyprlandWorkspace>> pendingCreatedWorkspaces;
 
 	ObjectModel<HyprlandMonitor> mMonitors {this};
 	ObjectModel<HyprlandWorkspace> mWorkspaces {this};

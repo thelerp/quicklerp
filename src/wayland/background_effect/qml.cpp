@@ -114,7 +114,11 @@ void BackgroundEffect::onWindowPolished() {
 		region.translate(margins.left(), margins.top());
 	}
 
-	this->surface->setBlurRegion(region);
+	if (!this->hasAppliedBlurRegion || region != this->lastAppliedBlurRegion) {
+		this->surface->setBlurRegion(region);
+		this->lastAppliedBlurRegion = region;
+		this->hasAppliedBlurRegion = true;
+	}
 	this->pendingBlurRegion = false;
 }
 
@@ -124,6 +128,8 @@ bool BackgroundEffect::eventFilter(QObject* object, QEvent* event) {
 		if (surfaceEvent->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
 			this->surface = nullptr;
 			this->pendingBlurRegion = false;
+			this->hasAppliedBlurRegion = false;
+			this->lastAppliedBlurRegion = QRegion();
 		}
 	}
 
@@ -215,6 +221,8 @@ void BackgroundEffect::onWaylandSurfaceCreated() {
 
 	this->mWaylandWindow->setProperty("qs_background_effect", QVariant::fromValue(this));
 
+	this->hasAppliedBlurRegion = false;
+	this->lastAppliedBlurRegion = QRegion();
 	this->pendingBlurRegion = this->mBlurRegion != nullptr;
 	if (this->pendingBlurRegion) {
 		this->proxyWindow->schedulePolish();
@@ -224,6 +232,8 @@ void BackgroundEffect::onWaylandSurfaceCreated() {
 void BackgroundEffect::onWaylandSurfaceDestroyed() {
 	this->surface = nullptr;
 	this->pendingBlurRegion = false;
+	this->hasAppliedBlurRegion = false;
+	this->lastAppliedBlurRegion = QRegion();
 
 	if (!this->proxyWindow) {
 		this->deleteLater();

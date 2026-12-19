@@ -89,6 +89,8 @@ private:
 	} pendingPolish;
 
 	qreal mOpacity = 1.0;
+	bool hasAppliedVisibleMask = false;
+	QRegion lastAppliedVisibleMask;
 	PendingRegion* mVisibleMask = nullptr;
 	std::unique_ptr<impl::HyprlandSurface> surface;
 };

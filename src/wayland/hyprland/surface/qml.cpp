@@ -131,7 +131,11 @@ void HyprlandWindow::onWindowPolished() {
 			mask = QRect(-1, -1, 1, 1);
 		}
 
-		this->surface->setVisibleRegion(mask);
+		if (!this->hasAppliedVisibleMask || mask != this->lastAppliedVisibleMask) {
+			this->surface->setVisibleRegion(mask);
+			this->lastAppliedVisibleMask = mask;
+			this->hasAppliedVisibleMask = true;
+		}
 		this->pendingPolish.visibleMask = false;
 	}
 }
@@ -218,6 +222,8 @@ void HyprlandWindow::onWaylandSurfaceCreated() {
 
 	this->mWaylandWindow->setProperty("hyprland_window_ext", QVariant::fromValue(this));
 
+	this->hasAppliedVisibleMask = false;
+	this->lastAppliedVisibleMask = QRegion();
 	this->pendingPolish.opacity = this->mOpacity != 1.0;
 	this->pendingPolish.visibleMask = this->mVisibleMask;
 
@@ -228,6 +234,8 @@ void HyprlandWindow::onWaylandSurfaceCreated() {
 
 void HyprlandWindow::onWaylandSurfaceDestroyed() {
 	this->surface = nullptr;
+	this->hasAppliedVisibleMask = false;
+	this->lastAppliedVisibleMask = QRegion();
 
 	if (!this->proxyWindow) {
 		this->deleteLater();

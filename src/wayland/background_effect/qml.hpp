@@ -73,6 +73,8 @@ private:
 	QtWaylandClient::QWaylandWindow* mWaylandWindow = nullptr;
 
 	bool pendingBlurRegion = false;
+	bool hasAppliedBlurRegion = false;
+	QRegion lastAppliedBlurRegion;
 	PendingRegion* mBlurRegion = nullptr;
 	std::unique_ptr<impl::BackgroundEffectSurface> surface;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <qelapsedtimer.h>
+#include <atomic>
+
 #include <qobject.h>
 #include <qpointer.h>
 #include <qproperty.h>
@@ -115,11 +116,12 @@ private:
 	bool mPaintCursors = false;
 	bool mLive = false;
 	qreal mMaxFps = 0.0;
-	QElapsedTimer mLastCapture;
+	qint64 mLastCaptureSlot = -1;
 	QTimer mCaptureTimer;
 	QPointer<QQuickWindow> mConnectedWindow;
 	ScreencopyContext* context = nullptr;
 	bool completed = false;
+	std::atomic<bool> mNeedsReschedule {false};
 };
 
 } // namespace qs::wayland::screencopy

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include <qcoreevent.h>
+#include <qelapsedtimer.h>
 #include <qmetaobject.h>
 #include <qnamespace.h>
 #include <qobject.h>
@@ -18,11 +19,26 @@
 
 namespace qs::wayland::screencopy {
 
+namespace {
+qint64 screencopyPhaseClockMs() {
+	static QElapsedTimer clock = []() {
+		QElapsedTimer t;
+		t.start();
+		return t;
+	}();
+	return clock.elapsed();
+}
+} // namespace
+
 ScreencopyView::ScreencopyView(QQuickItem* parent): QQuickItem(parent) {
 	this->mCaptureTimer.setSingleShot(true);
 	QObject::connect(&this->mCaptureTimer, &QTimer::timeout, this, [this]() {
 		if (this->mLive && this->context && this->shouldCapture()) {
-			this->mLastCapture.restart();
+			if (this->mMaxFps > 0.0) {
+				const auto minIntervalMs = std::max<qint64>(1, std::llround(1000.0 / this->mMaxFps));
+				this->mLastCaptureSlot =
+				    std::max(this->mLastCaptureSlot + 1, screencopyPhaseClockMs() / minIntervalMs);
+			}
 			this->context->captureFrame();
 		}
 	});
@@ -98,6 +114,7 @@ void ScreencopyView::setMaxFps(qreal maxFps) {
 	if (maxFps < 0.0) maxFps = 0.0;
 	if (qFuzzyCompare(1.0 + maxFps, 1.0 + this->mMaxFps)) return;
 	this->mMaxFps = maxFps;
+	this->mLastCaptureSlot = -1;
 	if (this->mLive && this->context && this->shouldCapture()) {
 		this->scheduleNextCapture();
 	}
@@ -118,12 +135,17 @@ void ScreencopyView::scheduleNextCapture() {
 	}
 
 	const auto minIntervalMs = std::max<qint64>(1, std::llround(1000.0 / this->mMaxFps));
-	if (!this->mLastCapture.isValid() || this->mLastCapture.elapsed() >= minIntervalMs) {
+	const auto nowMs = screencopyPhaseClockMs();
+	const auto currentSlot = nowMs / minIntervalMs;
+	if (this->mLastCaptureSlot < 0 || currentSlot > this->mLastCaptureSlot) {
 		this->mCaptureTimer.stop();
-		this->mLastCapture.restart();
+		this->mLastCaptureSlot = currentSlot;
 		this->context->captureFrame();
 	} else if (!this->mCaptureTimer.isActive()) {
-		const auto waitMs = std::max<qint64>(1, minIntervalMs - this->mLastCapture.elapsed());
+		// Phase-align sibling ScreencopyViews with the same maxFps onto a shared
+		// monotonic grid so they capture and commit in the same compositor frame.
+		const qint64 nextSlotMs = (this->mLastCaptureSlot + 1) * minIntervalMs;
+		const auto waitMs = std::max<qint64>(1, nextSlotMs - nowMs);
 		this->mCaptureTimer.start(static_cast<int>(waitMs));
 	}
 }
@@ -228,6 +250,7 @@ void ScreencopyView::createContext() {
 void ScreencopyView::destroyContext(bool update) {
 	auto hadContext = this->context != nullptr;
 	this->mCaptureTimer.stop();
+	this->mLastCaptureSlot = -1;
 	delete this->context;
 	this->context = nullptr;
 	this->bHasContent = false;
@@ -241,6 +264,7 @@ void ScreencopyView::captureFrame() {
 }
 
 void ScreencopyView::onFrameCaptured() {
+	this->mNeedsReschedule.store(true, std::memory_order_release);
 	this->setFlag(QQuickItem::ItemHasContents);
 	this->update();
 
@@ -299,8 +323,9 @@ QSGNode* ScreencopyView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* 
 	}
 
 	// updatePaintNode() runs on the scene graph render thread; always dispatch
-	// Wayland screencopy protocol calls back to the GUI thread.
-	if (this->mLive) {
+	// Wayland screencopy protocol calls back to the GUI thread, and only when
+	// a newly captured frame was consumed so redundant repaints don't spam events.
+	if (this->mLive && this->mNeedsReschedule.exchange(false, std::memory_order_acq_rel)) {
 		QMetaObject::invokeMethod(this, &ScreencopyView::scheduleNextCapture, Qt::QueuedConnection);
 	}
 	return node;

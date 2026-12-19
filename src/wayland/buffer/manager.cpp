@@ -153,6 +153,7 @@ void WlBufferQSGDisplayNode::clearImageNode() {
 	this->removeChildNode(this->imageNode);
 	delete this->imageNode;
 	this->imageNode = nullptr;
+	this->hasGeometry = false;
 }
 
 void WlBufferQSGDisplayNode::resetSlot(BufferSlot& slot) {
@@ -182,6 +183,13 @@ void WlBufferQSGDisplayNode::setRect(const QRectF& rect) {
 	const auto* buffer = (this->presentSecondBuffer ? this->buffer2 : this->buffer1).first;
 	if (!buffer) return;
 
+	const auto bufSize = buffer->size();
+	if (this->hasGeometry && rect == this->lastRect && bufSize == this->lastBufferSize
+	    && buffer->transform == this->lastTransform)
+	{
+		return;
+	}
+
 	auto matrix = QMatrix4x4();
 	auto center = rect.center();
 	auto centerX = static_cast<float>(center.x());
@@ -191,7 +199,7 @@ void WlBufferQSGDisplayNode::setRect(const QRectF& rect) {
 	matrix.translate(-centerX, -centerY);
 
 	auto viewRect = matrix.mapRect(rect);
-	auto bufferSize = buffer->size().toSizeF();
+	auto bufferSize = bufSize.toSizeF();
 
 	bufferSize.scale(viewRect.width(), viewRect.height(), Qt::KeepAspectRatio);
 	this->imageNode->setRect(
@@ -202,9 +210,14 @@ void WlBufferQSGDisplayNode::setRect(const QRectF& rect) {
 	);
 
 	this->setMatrix(matrix);
+	this->lastRect = rect;
+	this->lastBufferSize = bufSize;
+	this->lastTransform = buffer->transform;
+	this->hasGeometry = true;
 }
 
 void WlBufferQSGDisplayNode::setFiltering(QSGTexture::Filtering filtering) {
+	if (this->filtering == filtering) return;
 	this->filtering = filtering;
 	if (this->imageNode) this->imageNode->setFiltering(filtering);
 }
