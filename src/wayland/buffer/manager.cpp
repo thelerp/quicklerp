@@ -4,14 +4,19 @@
 
 #include <drm_fourcc.h>
 #include <qdebug.h>
+#include <qguiapplication.h>
+#include <qimage.h>
 #include <qlogging.h>
 #include <qloggingcategory.h>
 #include <qmatrix4x4.h>
 #include <qnamespace.h>
 #include <qquickwindow.h>
+#include <qrect.h>
 #include <qtenvironmentvariables.h>
 #include <qtmetamacros.h>
+#include <qtransform.h>
 #include <qvectornd.h>
+#include <qwindow.h>
 
 #include "../../core/logcat.hpp"
 #include "../../window/proxywindow.hpp"
@@ -40,6 +45,50 @@ bool WlBufferRequest::DmaFormat::modsDefined() const {
 
 void WlBufferRequest::reset() { *this = WlBufferRequest(); }
 
+QRect mapDisplayRectToBuffer(
+    const QRect& displayRect,
+    const QSize& bufSize,
+    WlBufferTransform transform
+) {
+	if (!bufSize.isValid() || bufSize.isEmpty()) return {};
+
+	const QSize displaySize = transform.flipSize() ? bufSize.transposed() : bufSize;
+	const QRect bounds(QPoint(0, 0), displaySize);
+	const QRect clamped = displayRect.isEmpty() ? bounds : displayRect.intersected(bounds);
+	if (clamped.isEmpty()) return {};
+
+	if (transform == WlBufferTransform::Normal0) return clamped;
+
+	QTransform fwd;
+	fwd.translate(displaySize.width() * 0.5, displaySize.height() * 0.5);
+	if (transform.flip()) fwd.scale(-1.0, 1.0);
+	if (const int deg = transform.degrees(); deg != 0) fwd.rotate(deg);
+	fwd.translate(-bufSize.width() * 0.5, -bufSize.height() * 0.5);
+
+	bool invertible = false;
+	const QTransform inv = fwd.inverted(&invertible);
+	if (!invertible) return QRect(QPoint(0, 0), bufSize);
+
+	return inv.mapRect(QRectF(clamped)).toAlignedRect().intersected(QRect(QPoint(0, 0), bufSize));
+}
+
+QImage applyBufferTransform(const QImage& raw, WlBufferTransform transform) {
+	if (raw.isNull() || transform == WlBufferTransform::Normal0) return raw;
+
+	QImage out = raw;
+	if (const int deg = transform.degrees(); deg != 0) {
+		out = out.transformed(QTransform().rotate(deg));
+	}
+	if (transform.flip()) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+		out = out.flipped(Qt::Horizontal);
+#else
+		out = out.mirrored(true, false);
+#endif
+	}
+	return out;
+}
+
 WlBuffer* WlBufferSwapchain::createBackbuffer(const WlBufferRequest& request, bool* newBuffer) {
 	static const bool noReuse = qEnvironmentVariableIsSet("QS_NO_BUFFER_REUSE");
 	auto& buffer = this->presentSecondBuffer ? this->buffer1 : this->buffer2;
@@ -62,6 +111,9 @@ WlBufferManager* WlBufferManager::instance() {
 }
 
 void WlBufferManager::initWindow(QQuickWindow* window) {
+	if (window && window->isSceneGraphInitialized()) {
+		this->p->renderWindow = window;
+	}
 	if (this->p->mRenderFormatsReady) return;
 	qCDebug(logBuffer) << "Initializing buffer manager";
 
@@ -74,6 +126,7 @@ void WlBufferManager::initWindow(QQuickWindow* window) {
 		return;
 	}
 
+	this->p->renderWindow = window;
 	qCDebug(logBuffer) << "Initializing render formats";
 	auto success = this->p->dmabuf.initRenderFormats(window);
 
@@ -86,6 +139,23 @@ void WlBufferManager::initWindow(QQuickWindow* window) {
 
 	this->p->mRenderFormatsReady = true;
 	if (this->p->mDmabufFormatsReady) emit this->ready();
+}
+
+QQuickWindow* WlBufferManager::renderWindow() const {
+	if (this->p->renderWindow && this->p->renderWindow->isSceneGraphInitialized()) {
+		return this->p->renderWindow;
+	}
+
+	for (auto* win: QGuiApplication::topLevelWindows()) {
+		if (auto* quickWin = qobject_cast<QQuickWindow*>(win);
+		    quickWin && quickWin->isSceneGraphInitialized())
+		{
+			this->p->renderWindow = quickWin;
+			return quickWin;
+		}
+	}
+
+	return nullptr;
 }
 
 bool WlBufferManager::isReady() const {
@@ -274,6 +344,38 @@ bool WlBufferQSGDisplayNode::syncSwapchain(const WlBufferSwapchain& swapchain) {
 	this->setImageTexture(createdTex);
 	texture.first = buffer;
 	texture.second.reset(created);
+	return true;
+}
+
+bool WlBufferQSGDisplayNode::syncBuffer(const std::shared_ptr<WlBuffer>& buffer) {
+	if (!buffer) {
+		this->resetSlot(this->buffer1);
+		this->resetSlot(this->buffer2);
+		this->pinnedBuffer.reset();
+		return false;
+	}
+
+	this->resetSlot(this->buffer2);
+	this->presentSecondBuffer = false;
+
+	if (this->buffer1.first == buffer.get() && this->buffer1.second != nullptr) {
+		this->pinnedBuffer = buffer;
+		return this->hasLiveTexture();
+	}
+
+	auto* created = buffer->createQsgTexture(this->window);
+	auto* createdTex = created ? created->texture() : nullptr;
+	if (!created || !createdTex) {
+		delete created;
+		this->resetSlot(this->buffer1);
+		this->pinnedBuffer.reset();
+		return false;
+	}
+
+	this->setImageTexture(createdTex);
+	this->buffer1.first = buffer.get();
+	this->buffer1.second.reset(created);
+	this->pinnedBuffer = buffer;
 	return true;
 }
 

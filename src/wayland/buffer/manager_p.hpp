@@ -1,5 +1,7 @@
 #pragma once
 
+#include <qpointer.h>
+
 #include "dmabuf.hpp"
 #include "manager.hpp"
 
@@ -13,6 +15,7 @@ public:
 
 	WlBufferManager* manager;
 	dmabuf::LinuxDmabufManager dmabuf;
+	QPointer<QQuickWindow> renderWindow;
 
 	bool mDmabufFormatsReady = false;
 	bool mRenderFormatsReady = false;

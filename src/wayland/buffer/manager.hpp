@@ -4,9 +4,11 @@
 #include <memory>
 
 #include <qhash.h>
+#include <qimage.h>
 #include <qlist.h>
 #include <qmatrix4x4.h>
 #include <qobject.h>
+#include <qrect.h>
 #include <qtclasshelpermacros.h>
 #include <qtmetamacros.h>
 #include <qvariant.h>
@@ -89,11 +91,23 @@ public:
 	// Must be called from render thread.
 	[[nodiscard]] virtual WlBufferQSGTexture* createQsgTexture(QQuickWindow* window) const = 0;
 
+	// If true, readImage() must be called on the scene graph render thread with a current graphics context.
+	[[nodiscard]] virtual bool needsRenderThreadForRead() const { return false; }
+
+	// Reads cropRect (in upright post-transform display pixel coordinates; empty = full frame)
+	// into an upright QImage.
+	[[nodiscard]] virtual QImage readImage(const QRect& cropRect = {}) const = 0;
+
 	WlBufferTransform transform;
 
 protected:
 	explicit WlBuffer() = default;
 };
+
+[[nodiscard]] QRect
+mapDisplayRectToBuffer(const QRect& displayRect, const QSize& bufSize, WlBufferTransform transform);
+
+[[nodiscard]] QImage applyBufferTransform(const QImage& raw, WlBufferTransform transform);
 
 class WlBufferSwapchain {
 public:
@@ -110,9 +124,13 @@ public:
 		return this->presentSecondBuffer ? this->buffer2.get() : this->buffer1.get();
 	}
 
+	[[nodiscard]] std::shared_ptr<WlBuffer> frontbufferShared() const {
+		return this->presentSecondBuffer ? this->buffer2 : this->buffer1;
+	}
+
 private:
-	std::unique_ptr<WlBuffer> buffer1;
-	std::unique_ptr<WlBuffer> buffer2;
+	std::shared_ptr<WlBuffer> buffer1;
+	std::shared_ptr<WlBuffer> buffer2;
 	bool presentSecondBuffer = false;
 
 	friend class WlBufferQSGDisplayNode;
@@ -128,6 +146,7 @@ public:
 	static WlBufferManager* instance();
 
 	void initWindow(QQuickWindow* window);
+	[[nodiscard]] QQuickWindow* renderWindow() const;
 	[[nodiscard]] bool isReady() const;
 	[[nodiscard]] WlBuffer* createBuffer(const WlBufferRequest& request);
 

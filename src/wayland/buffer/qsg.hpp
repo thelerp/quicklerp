@@ -34,6 +34,7 @@ public:
 	explicit WlBufferQSGDisplayNode(QQuickWindow* window);
 
 	bool syncSwapchain(const WlBufferSwapchain& swapchain);
+	bool syncBuffer(const std::shared_ptr<WlBuffer>& buffer);
 	void setRect(const QRectF& rect);
 	void setFiltering(QSGTexture::Filtering filtering);
 
@@ -54,6 +55,7 @@ private:
 	bool hasGeometry = false;
 	BufferSlot buffer1;
 	BufferSlot buffer2;
+	std::shared_ptr<WlBuffer> pinnedBuffer;
 	bool presentSecondBuffer = false;
 };
 
