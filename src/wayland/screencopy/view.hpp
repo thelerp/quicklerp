@@ -12,6 +12,7 @@
 #include <qtimer.h>
 #include <qtmetamacros.h>
 
+#include "capture.hpp"
 #include "manager.hpp"
 
 namespace qs::wayland::screencopy {
@@ -101,6 +102,8 @@ private:
 	void attachWindow(QQuickWindow* win);
 	void destroyContext(bool update = true);
 	void createContext();
+	void attachStaticFrame(ScreencopyFrame* frame);
+	void detachStaticFrame(bool update = true);
 	void updateImplicitSize();
 	[[nodiscard]] bool shouldCapture() const;
 	void scheduleNextCapture();
@@ -119,6 +122,7 @@ private:
 	qint64 mLastCaptureSlot = -1;
 	QTimer mCaptureTimer;
 	QPointer<QQuickWindow> mConnectedWindow;
+	QPointer<ScreencopyFrame> mStaticFrame;
 	ScreencopyContext* context = nullptr;
 	bool completed = false;
 	std::atomic<bool> mNeedsReschedule {false};

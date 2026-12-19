@@ -65,8 +65,9 @@ ScreencopyView::~ScreencopyView() { this->attachWindow(nullptr); }
 
 void ScreencopyView::setCaptureSource(QObject* captureSource) {
 	if (captureSource == this->mCaptureSource) return;
-	auto hadContext = this->context != nullptr;
+	auto hadContent = this->context != nullptr || this->mStaticFrame != nullptr;
 	this->destroyContext(false);
+	this->detachStaticFrame(false);
 
 	this->mCaptureSource = captureSource;
 
@@ -78,16 +79,50 @@ void ScreencopyView::setCaptureSource(QObject* captureSource) {
 		    &ScreencopyView::onCaptureSourceDestroyed
 		);
 
-		if (this->completed) this->createContext();
+		if (auto* frame = qobject_cast<ScreencopyFrame*>(captureSource)) {
+			this->attachStaticFrame(frame);
+		} else if (this->completed) {
+			this->createContext();
+		}
 	}
 
-	if (!this->context && hadContext) this->update();
+	if (!this->context && !this->mStaticFrame && hadContent) this->update();
 	emit this->captureSourceChanged();
 }
 
 void ScreencopyView::onCaptureSourceDestroyed() {
 	this->mCaptureSource = nullptr;
+	this->detachStaticFrame(false);
 	this->destroyContext();
+}
+
+void ScreencopyView::attachStaticFrame(ScreencopyFrame* frame) {
+	this->mStaticFrame = frame;
+	if (!frame) return;
+
+	QObject::connect(frame, &ScreencopyFrame::released, this, [this]() {
+		this->detachStaticFrame(true);
+	});
+
+	if (frame->valid()) {
+		this->bSourceSize = frame->sourceSize();
+		this->bHasContent = true;
+		this->setFlag(QQuickItem::ItemHasContents);
+		this->update();
+	}
+}
+
+void ScreencopyView::detachStaticFrame(bool update) {
+	const bool hadFrame = this->mStaticFrame != nullptr;
+	if (this->mStaticFrame) {
+		QObject::disconnect(this->mStaticFrame, &ScreencopyFrame::released, this, nullptr);
+		this->mStaticFrame = nullptr;
+	}
+	if (hadFrame) {
+		this->bHasContent = false;
+		this->bSourceSize = QSize();
+		if (update) this->update();
+	}
 }
 
 void ScreencopyView::setPaintCursors(bool paintCursors) {
@@ -297,10 +332,33 @@ void ScreencopyView::componentComplete() {
 
 void ScreencopyView::onBuffersReady() {
 	this->completed = true;
-	if (this->mCaptureSource) this->createContext();
+	if (this->mCaptureSource && !this->mStaticFrame) this->createContext();
 }
 
 QSGNode* ScreencopyView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* /*unused*/) {
+	if (this->mStaticFrame) {
+		auto buf = this->mStaticFrame->buffer();
+		if (!buf || !this->bHasContent) {
+			delete oldNode;
+			this->setFlag(QQuickItem::ItemHasContents, false);
+			return nullptr;
+		}
+
+		auto* node = static_cast<buffer::WlBufferQSGDisplayNode*>(oldNode); // NOLINT
+		if (!node) {
+			node = new buffer::WlBufferQSGDisplayNode(this->window());
+		}
+
+		if (!node->syncBuffer(buf)) {
+			delete node;
+			node = nullptr;
+		} else {
+			node->setRect(this->boundingRect());
+			node->setFiltering(QSGTexture::Linear); // NOLINT (misc-include-cleaner)
+		}
+		return node;
+	}
+
 	if (!this->context || !this->bHasContent) {
 		delete oldNode;
 		this->setFlag(QQuickItem::ItemHasContents, false);
