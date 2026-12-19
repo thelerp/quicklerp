@@ -46,10 +46,11 @@ bool QmlScanner::hasFileContentChanged(const QString& path) const {
 }
 
 void QmlScanner::scanDir(const QDir& dir) {
-	if (this->scannedDirs.contains(dir)) return;
-	this->scannedDirs.push_back(dir);
-
 	const auto& path = dir.path();
+	const auto canonicalKey = QDir::cleanPath(dir.absolutePath());
+	if (this->scannedDirPaths.contains(canonicalKey)) return;
+	this->scannedDirPaths.insert(canonicalKey);
+	this->scannedDirs.push_back(dir);
 
 	qCDebug(logQmlScanner) << "Scanning directory" << path;
 
@@ -129,7 +130,8 @@ void QmlScanner::scanDir(const QDir& dir) {
 }
 
 bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& internal) {
-	if (this->scannedFiles.contains(path)) return false;
+	if (this->scannedFileSet.contains(path)) return false;
+	this->scannedFileSet.insert(path);
 	this->scannedFiles.push_back(path);
 
 	qCDebug(logQmlScanner) << "Scanning qml file" << path;
@@ -140,7 +142,6 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 		return false;
 	}
 
-	auto stream = QTextStream(&fileData);
 	auto imports = QVector<QString>();
 
 	bool inHeader = true;
@@ -150,107 +151,119 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 	QString overrideText;
 	bool isOverridden = false;
 
-	const bool hasPreproc = fileData.contains("//@ if");
-	QJSEngine* pragmaEngine = hasPreproc ? QmlScanner::preprocEngine() : nullptr;
-
-	auto postError = [&, this](QString error) {
-		this->scanErrors.append({.file = path, .message = std::move(error), .line = lineNum});
+	auto parseHeaderLine = [&](QByteArrayView line) -> bool {
+		if (!singleton && line == "pragma Singleton") {
+			singleton = true;
+		} else if (line.startsWith("import")) {
+			// we don't care about "import qs" as we always load the root folder
+			if (auto importCursor = line.indexOf(" qs."); importCursor != -1) {
+				importCursor += 4;
+				QString importPath;
+				bool valid = true;
+				while (importCursor != line.length()) {
+					const char c = line.at(importCursor);
+					if (c == '.') importPath.append('/');
+					else if (c == ' ') break;
+					else if (
+					    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+					)
+					{
+						importPath.append(QLatin1Char(c));
+					} else {
+						qCWarning(logQmlScanner) << "Import line contains invalid characters: " << line;
+						valid = false;
+						break;
+					}
+					++importCursor;
+				}
+				if (valid) imports.append(this->rootPath.filePath(importPath));
+			} else if (
+			    auto startQuot = line.indexOf('"'); startQuot != -1 && line.length() >= startQuot + 3
+			)
+			{
+				auto endQuot = line.indexOf('"', startQuot + 1);
+				if (endQuot != -1) {
+					imports.push_back(QString::fromUtf8(line.sliced(startQuot + 1, endQuot - startQuot - 1)));
+				}
+			}
+		} else if (!internal && line == "//@ pragma Internal") {
+			internal = true;
+		} else if (line.contains('{')) {
+			return false;
+		}
+		return true;
 	};
 
-	while (!stream.atEnd()) {
-		++lineNum;
-		bool hideMask = false;
-		auto rawLine = stream.readLine();
-		auto line = rawLine.trimmed();
-		if (!sourceMasked && inHeader) {
-			if (!singleton && line == "pragma Singleton") {
-				singleton = true;
-			} else if (line.startsWith("import")) {
-				// we don't care about "import qs" as we always load the root folder
-				if (auto importCursor = line.indexOf(" qs."); importCursor != -1) {
-					importCursor += 4;
-					QString path;
+	auto scanContents = [&]() {
+		if (!fileData.contains("//@ if")) {
+			qsizetype pos = fileData.startsWith("\xEF\xBB\xBF") ? 3 : 0;
+			const qsizetype len = fileData.size();
+			while (pos < len) {
+				qsizetype eol = fileData.indexOf('\n', pos);
+				const qsizetype end = (eol == -1) ? len : eol;
+				QByteArrayView rawView(fileData.constData() + pos, end - pos);
+				pos = (eol == -1) ? len : (eol + 1);
+				auto line = rawView.trimmed();
+				if (line.isEmpty()) continue;
+				if (!parseHeaderLine(line)) break;
+			}
+			return;
+		}
 
-					while (importCursor != line.length()) {
-						auto c = line.at(importCursor);
-						if (c == '.') c = '/';
-						else if (c == ' ') break;
-						else if (
-						    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-						    || c == '_'
-						)
-						{
-						} else {
-							qCWarning(logQmlScanner) << "Import line contains invalid characters: " << line;
-							goto next;
-						}
+		auto stream = QTextStream(&fileData);
+		QJSEngine* pragmaEngine = QmlScanner::preprocEngine();
 
-						path.append(c);
-						importCursor += 1;
-					}
+		auto postError = [&, this](QString error) {
+			this->scanErrors.append({.file = path, .message = std::move(error), .line = lineNum});
+		};
 
-					imports.append(this->rootPath.filePath(path));
-				} else if (
-				    auto startQuot = line.indexOf('"'); startQuot != -1 && line.length() >= startQuot + 3
-				)
-				{
-					auto endQuot = line.indexOf('"', startQuot + 1);
-					if (endQuot == -1) continue;
+		while (!stream.atEnd()) {
+			++lineNum;
+			bool hideMask = false;
+			auto rawLine = stream.readLine();
+			auto line = rawLine.trimmed();
+			if (!sourceMasked && inHeader && !line.isEmpty()) {
+				const QByteArray utf8Line = line.toUtf8();
+				if (!parseHeaderLine(utf8Line)) inHeader = false;
+			}
 
-					auto name = line.sliced(startQuot + 1, endQuot - startQuot - 1);
-					imports.push_back(name);
+			if (line.startsWith("//@ if ")) {
+				auto code = line.sliced(7);
+				auto value = pragmaEngine->evaluate(code, path, 1234);
+				bool mask = true;
+
+				if (value.isError()) {
+					postError(QString("Evaluating if: %0").arg(value.toString()));
+				} else if (!value.isBool()) {
+					postError(QString("If expression \"%0\" is not a boolean").arg(value.toString()));
+				} else if (value.toBool()) {
+					mask = false;
 				}
-			} else if (!internal && line == "//@ pragma Internal") {
-				internal = true;
-			} else if (line.contains('{')) {
-				inHeader = false;
+				if (!sourceMasked && mask) hideMask = true;
+				mask = sourceMasked || mask; // can't unmask if a nested if passes
+				ifScopes.append(mask);
+				if (mask) isOverridden = true;
+				sourceMasked = mask;
+			} else if (line.startsWith("//@ endif")) {
+				if (ifScopes.isEmpty()) {
+					postError("endif without matching if");
+				} else {
+					ifScopes.pop_back();
+
+					if (ifScopes.isEmpty()) sourceMasked = false;
+					else sourceMasked = ifScopes.last();
+				}
 			}
-		}
 
-		if (!hasPreproc) {
-			if (!inHeader) break;
-			continue;
-		}
-
-		if (line.startsWith("//@ if ")) {
-			auto code = line.sliced(7);
-			auto value = pragmaEngine->evaluate(code, path, 1234);
-			bool mask = true;
-
-			if (value.isError()) {
-				postError(QString("Evaluating if: %0").arg(value.toString()));
-			} else if (!value.isBool()) {
-				postError(QString("If expression \"%0\" is not a boolean").arg(value.toString()));
-			} else if (value.toBool()) {
-				mask = false;
-			}
-			if (!sourceMasked && mask) hideMask = true;
-			mask = sourceMasked || mask; // can't unmask if a nested if passes
-			ifScopes.append(mask);
-			if (mask) isOverridden = true;
-			sourceMasked = mask;
-		} else if (line.startsWith("//@ endif")) {
-			if (ifScopes.isEmpty()) {
-				postError("endif without matching if");
-			} else {
-				ifScopes.pop_back();
-
-				if (ifScopes.isEmpty()) sourceMasked = false;
-				else sourceMasked = ifScopes.last();
-			}
-		}
-
-		if (hasPreproc) {
 			if (!hideMask && sourceMasked) overrideText.append("// MASKED: " % rawLine % '\n');
 			else overrideText.append(rawLine % '\n');
 		}
 
-	next:;
-	}
-
-	if (!ifScopes.isEmpty()) {
-		postError("unclosed preprocessor if block");
-	}
+		if (!ifScopes.isEmpty()) {
+			postError("unclosed preprocessor if block");
+		}
+	};
+	scanContents();
 
 	if (isOverridden) {
 		this->fileIntercepts.insert(path, overrideText);
@@ -289,7 +302,10 @@ bool QmlScanner::scanQmlFile(const QString& path, bool& singleton, bool& interna
 		}
 
 		if (import.endsWith(".js")) {
-			this->scannedFiles.push_back(cpath);
+			if (!this->scannedFileSet.contains(cpath)) {
+				this->scannedFileSet.insert(cpath);
+				this->scannedFiles.push_back(cpath);
+			}
 			QByteArray jsData;
 			this->readAndHashFile(cpath, jsData);
 		} else this->scanDir(cpath);
@@ -329,7 +345,10 @@ bool QmlScanner::scanQmlJson(const QString& path) {
 	qCDebug(logQmlScanner) << "Synthesized qml file for" << path << qPrintable("\n" + body);
 
 	this->fileIntercepts.insert(path.first(path.length() - 5), body);
-	this->scannedFiles.push_back(path);
+	if (!this->scannedFileSet.contains(path)) {
+		this->scannedFileSet.insert(path);
+		this->scannedFiles.push_back(path);
+	}
 	return true;
 }
 

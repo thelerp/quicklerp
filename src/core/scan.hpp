@@ -6,6 +6,7 @@
 #include <qhash.h>
 #include <qjsengine.h>
 #include <qloggingcategory.h>
+#include <qset.h>
 #include <qvector.h>
 
 #include "logcat.hpp"
@@ -39,6 +40,8 @@ public:
 
 private:
 	QDir rootPath;
+	QSet<QString> scannedDirPaths;
+	QSet<QString> scannedFileSet;
 
 	bool scanQmlFile(const QString& path, bool& singleton, bool& internal);
 	bool scanQmlJson(const QString& path);

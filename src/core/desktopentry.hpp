@@ -276,6 +276,8 @@ private:
 
 	QHash<QString, DesktopEntry*> desktopEntries;
 	QHash<QString, DesktopEntry*> lowercaseDesktopEntries;
+	QHash<QString, DesktopEntry*> startupClassEntries;
+	QHash<QString, DesktopEntry*> lowercaseStartupClassEntries;
 	ObjectModel<DesktopEntry> mApplications {this};
 	DesktopEntryMonitor* monitor = nullptr;
 	bool scanInProgress = false;

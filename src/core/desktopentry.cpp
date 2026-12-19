@@ -157,43 +157,59 @@ ParsedDesktopEntryData DesktopEntry::parseText(const QString& id, const QString&
 		entries.clear();
 	};
 
-	for (auto& line: text.split(u'\n', Qt::SkipEmptyParts)) {
-		const auto trimmed = line.trimmed();
+	const QStringView textView(text);
+	qsizetype pos = 0;
+	const qsizetype len = textView.size();
+	while (pos < len) {
+		qsizetype eol = textView.indexOf(u'\n', pos);
+		const qsizetype end = (eol == -1) ? len : eol;
+		const auto trimmed = textView.sliced(pos, end - pos).trimmed();
+		pos = (eol == -1) ? len : (eol + 1);
 		if (trimmed.isEmpty() || trimmed.startsWith(u'#')) continue;
 
 		if (trimmed.startsWith(u'[') && trimmed.endsWith(u']')) {
 			finishCategory();
-			groupName = trimmed.sliced(1, trimmed.length() - 2);
+			groupName = trimmed.sliced(1, trimmed.length() - 2).toString();
 			continue;
 		}
 
 		auto splitIdx = trimmed.indexOf(u'=');
 		if (splitIdx == -1) {
-			qCWarning(logDesktopEntry) << "Encountered invalid line in desktop entry (no =)" << line;
+			qCWarning(logDesktopEntry) << "Encountered invalid line in desktop entry (no =)"
+			                           << trimmed.toString();
 			continue;
 		}
 
-		auto key = trimmed.sliced(0, splitIdx);
-		const auto& value = trimmed.sliced(splitIdx + 1);
-
-		auto localeIdx = key.indexOf('[');
+		auto keyView = trimmed.sliced(0, splitIdx);
+		auto localeIdx = keyView.indexOf(u'[');
 		Locale locale;
-		if (localeIdx != -1 && localeIdx != key.length() - 1) {
-			locale = Locale(key.sliced(localeIdx + 1, key.length() - localeIdx - 2));
-			key = key.sliced(0, localeIdx);
+		if (localeIdx != -1 && localeIdx != keyView.length() - 1) {
+			const auto locView = keyView.sliced(localeIdx + 1, keyView.length() - localeIdx - 2);
+			// Fast-skip localized keys whose language cannot match the system locale.
+			if (system.language.isEmpty() || !locView.startsWith(system.language)
+			    || (locView.length() > system.language.length()
+			        && locView.at(system.language.length()) != u'_'
+			        && locView.at(system.language.length()) != u'.'
+			        && locView.at(system.language.length()) != u'@'))
+			{
+				continue;
+			}
+			locale = Locale(locView.toString());
+			keyView = keyView.sliced(0, localeIdx);
 		}
 
-		if (entries.contains(key)) {
-			const auto& old = entries.value(key);
+		const auto key = keyView.toString();
+		const auto value = trimmed.sliced(splitIdx + 1).toString();
 
-			auto oldScore = system.matchScore(old.first);
+		if (auto it = entries.find(key); it != entries.end()) {
+			auto oldScore = system.matchScore(it.value().first);
 			auto newScore = system.matchScore(locale);
 
 			if (newScore > oldScore || (oldScore == 0 && !locale.isValid())) {
-				entries.insert(key, qMakePair(locale, value));
+				it.value() = qMakePair(std::move(locale), value);
 			}
 		} else {
-			entries.insert(key, qMakePair(locale, value));
+			entries.insert(key, qMakePair(std::move(locale), value));
 		}
 	}
 
@@ -394,7 +410,7 @@ void DesktopEntryScanner::scanDirectory(
 				continue;
 			}
 
-			auto basename = QFileInfo(entry.fileName()).completeBaseName();
+			auto basename = entry.completeBaseName();
 			auto id = idPrefix.isEmpty() ? basename : idPrefix + '-' + basename;
 			auto content = QString::fromUtf8(file.readAll());
 
@@ -447,21 +463,8 @@ DesktopEntry* DesktopEntryManager::byId(const QString& id) {
 
 DesktopEntry* DesktopEntryManager::heuristicLookup(const QString& name) {
 	if (auto* entry = this->byId(name)) return entry;
-
-	auto list = this->desktopEntries.values();
-
-	auto iter = std::ranges::find_if(list, [&](DesktopEntry* entry) {
-		return name == entry->bStartupClass.value();
-	});
-
-	if (iter != list.end()) return *iter;
-
-	iter = std::ranges::find_if(list, [&](DesktopEntry* entry) {
-		return name.toLower() == entry->bStartupClass.value().toLower();
-	});
-
-	if (iter != list.end()) return *iter;
-	return nullptr;
+	if (auto* entry = this->startupClassEntries.value(name)) return entry;
+	return this->lowercaseStartupClassEntries.value(name.toLower());
 }
 
 ObjectModel<DesktopEntry>* DesktopEntryManager::applications() { return &this->mApplications; }
@@ -577,10 +580,19 @@ void DesktopEntryManager::onScanCompleted(const QList<ParsedDesktopEntryData>& s
 
 	this->desktopEntries = newEntries;
 	this->lowercaseDesktopEntries = newLowercaseEntries;
+	this->startupClassEntries.clear();
+	this->lowercaseStartupClassEntries.clear();
 
 	auto newApplications = QVector<DesktopEntry*>();
-	for (auto* entry: this->desktopEntries.values())
+	newApplications.reserve(this->desktopEntries.size());
+	for (auto* entry: this->desktopEntries) {
 		if (!entry->bNoDisplay) newApplications.append(entry);
+		const auto& sc = entry->bStartupClass.value();
+		if (!sc.isEmpty()) {
+			this->startupClassEntries.insert(sc, entry);
+			this->lowercaseStartupClassEntries.insert(sc.toLower(), entry);
+		}
+	}
 
 	this->mApplications.diffUpdate(newApplications);
 
