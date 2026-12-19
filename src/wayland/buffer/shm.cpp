@@ -63,6 +63,18 @@ WlBufferQSGTexture* WlShmBuffer::createQsgTexture(QQuickWindow* window) const {
 	return texture;
 }
 
+QImage WlShmBuffer::readImage(const QRect& cropRect) const {
+	if (!this->shmBuffer) return {};
+	const auto* img = this->shmBuffer->image();
+	if (!img || img->isNull()) return {};
+
+	const QRect bufRect = mapDisplayRectToBuffer(cropRect, img->size(), this->transform);
+	if (bufRect.isEmpty()) return {};
+
+	QImage cropped = img->copy(bufRect);
+	return applyBufferTransform(cropped, this->transform);
+}
+
 void WlShmBufferQSGTexture::sync(const WlBuffer* /*unused*/, QQuickWindow* window) {
 	// This is both dumb and expensive. We should use an RHI texture and render images into
 	// it more intelligently, but shm buffers are already a horribly slow fallback path,

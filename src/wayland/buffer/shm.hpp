@@ -23,6 +23,7 @@ public:
 	[[nodiscard]] QSize size() const override { return this->shmBuffer->size(); }
 	[[nodiscard]] bool isCompatible(const WlBufferRequest& request) const override;
 	[[nodiscard]] WlBufferQSGTexture* createQsgTexture(QQuickWindow* window) const override;
+	[[nodiscard]] QImage readImage(const QRect& cropRect = {}) const override;
 
 private:
 	WlShmBuffer(QtWaylandClient::QWaylandShmBuffer* shmBuffer, uint32_t format)
