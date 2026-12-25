@@ -14,6 +14,14 @@ qt_add_qml_module(quickshell-window
 
 qs_add_module_deps_light(quickshell-window quickshell-core)
 
+qt_query_qml_module(quickshell-window TYPEINFO _window_typeinfo)
+add_custom_command(OUTPUT "${_window_typeinfo}" APPEND
+	COMMAND "${CMAKE_COMMAND}"
+		"-DQMLTYPES_FILE=${_window_typeinfo}"
+		-P "${CMAKE_CURRENT_SOURCE_DIR}/patch-qmltypes.cmake"
+	DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/patch-qmltypes.cmake"
+)
+
 install_qml_module(quickshell-window)
 
 add_library(quickshell-window-init OBJECT init.cpp)
