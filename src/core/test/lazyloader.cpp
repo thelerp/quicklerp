@@ -4,6 +4,7 @@
 #include <qqmlcomponent.h>
 #include <qqmlengine.h>
 #include <qqmlincubator.h>
+#include <qquickitem.h>
 #include <qsignalspy.h>
 #include <qtenvironmentvariables.h>
 #include <qtest.h>
@@ -239,6 +240,43 @@ void TestLazyLoader::noWatchDisablesWatchFiles() { // NOLINT
 
 	if (hadNoWatch) qputenv("QS_NO_WATCH", oldNoWatch);
 	else qunsetenv("QS_NO_WATCH");
+}
+
+void TestLazyLoader::quickItemReturnsVisualItemOrNull() { // NOLINT
+	QQmlEngine engine;
+	QQmlComponent itemComp(&engine);
+	itemComp.setData(
+	    "import QtQuick; Item { width: 42; height: 24 }",
+	    QUrl("qrc:/test_quickitem.qml")
+	);
+	QVERIFY(itemComp.isReady());
+
+	LazyLoader loader;
+	loader.setComponent(&itemComp);
+	loader.reload(nullptr);
+	QCOMPARE(loader.quickItem(), nullptr);
+
+	loader.setActive(true);
+	auto* quickItem = loader.quickItem();
+	QVERIFY(quickItem != nullptr);
+	QCOMPARE(static_cast<QObject*>(quickItem), loader.item());
+	QCOMPARE(quickItem->width(), 42.0);
+	QCOMPARE(quickItem->height(), 24.0);
+
+	loader.setActive(false);
+	QCOMPARE(loader.quickItem(), nullptr);
+
+	QQmlComponent objComp(&engine);
+	objComp.setData("import QtQuick; QtObject {}", QUrl("qrc:/test_qobject.qml"));
+	QVERIFY(objComp.isReady());
+
+	loader.setComponent(&objComp);
+	loader.setActive(true);
+	QVERIFY(loader.item() != nullptr);
+	QCOMPARE(loader.quickItem(), nullptr);
+
+	loader.setActive(false);
+	QCOMPARE(loader.quickItem(), nullptr);
 }
 
 QTEST_MAIN(TestLazyLoader);

@@ -4,6 +4,7 @@
 #include <qobject.h>
 #include <qqmlincubator.h>
 #include <qqmlintegration.h>
+#include <qquickitem.h>
 #include <qtmetamacros.h>
 
 #include "incubator.hpp"
@@ -96,6 +97,8 @@ class LazyLoader: public Reloadable {
 	/// > You can instead set @@loading and listen to @@activeChanged(s) signal to
 	/// > ensure loading happens asynchronously.
 	Q_PROPERTY(QObject* item READ item NOTIFY itemChanged);
+	/// @@item as a `QtQuick.Item`, or `null` if unloaded or not an `Item`.
+	Q_PROPERTY(QQuickItem* quickItem READ quickItem NOTIFY itemChanged);
 	/// If the loader is actively loading.
 	///
 	/// If the component is not loaded, setting this property to true will start
@@ -141,6 +144,7 @@ public:
 	void setLoading(bool loading);
 
 	[[nodiscard]] QObject* item();
+	[[nodiscard]] QQuickItem* quickItem();
 	void setItem(QObject* item);
 
 	[[nodiscard]] QQmlComponent* component() const;

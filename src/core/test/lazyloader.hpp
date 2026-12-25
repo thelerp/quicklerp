@@ -12,4 +12,5 @@ private slots:
 	void incubationFailureNullsIncubator();
 	void reentrantDeactivateOnCompletion();
 	void noWatchDisablesWatchFiles();
+	void quickItemReturnsVisualItemOrNull();
 };

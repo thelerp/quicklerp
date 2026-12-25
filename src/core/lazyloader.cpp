@@ -8,6 +8,7 @@
 #include <qqmlcontext.h>
 #include <qqmlengine.h>
 #include <qqmlincubator.h>
+#include <qquickitem.h>
 #include <qtmetamacros.h>
 
 #include "incubator.hpp"
@@ -35,6 +36,8 @@ QObject* LazyLoader::item() {
 	if (this->isLoading()) this->setActive(true);
 	return this->mItem;
 }
+
+QQuickItem* LazyLoader::quickItem() { return qobject_cast<QQuickItem*>(this->item()); }
 
 void LazyLoader::setItem(QObject* item) {
 	if (item == this->mItem) return;
