@@ -1,10 +1,12 @@
 #include "qmlglobal.hpp"
 #include <utility>
 
+#include <fcntl.h>
 #include <qclipboard.h>
 #include <qcontainerfwd.h>
 #include <qcoreapplication.h>
 #include <qdir.h>
+#include <qfileinfo.h>
 #include <qguiapplication.h>
 #include <qicon.h>
 #include <qjsengine.h>
@@ -16,6 +18,7 @@
 #include <qqmlengine.h>
 #include <qqmllist.h>
 #include <qscreen.h>
+#include <qstandardpaths.h>
 #include <qtenvironmentvariables.h>
 #include <qtmetamacros.h>
 #include <qtversion.h>
@@ -318,8 +321,45 @@ void QuickshellGlobal::execDetached(const qs::io::process::ProcessContext& conte
 		process.setWorkingDirectory(context.workingDirectory);
 	}
 
-	process.setProgram(cmd);
-	process.setArguments(args);
+	// When Quickshell runs inside a systemd user service (e.g. lerp-shell.service),
+	// move detached apps into their own app.slice scope and reset OOMScoreAdjust so
+	// shell restarts never kill launched desktop apps or leak -500 OOM priority.
+	static const QString systemdRun = QStandardPaths::findExecutable(QStringLiteral("systemd-run"));
+	const bool inSystemdService = !qEnvironmentVariableIsEmpty("INVOCATION_ID")
+	                           && QFileInfo::exists(QStringLiteral("/run/systemd/system"));
+	const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+	const bool hasUserBus =
+	    !qEnvironmentVariableIsEmpty("DBUS_SESSION_BUS_ADDRESS")
+	    || (!runtimeDir.isEmpty() && QFileInfo::exists(runtimeDir + QStringLiteral("/bus")));
+	const bool alreadyScoped =
+	    cmd == QLatin1String("systemd-run") || cmd.endsWith(QLatin1String("/systemd-run"));
+
+	if (!context.clearEnvironment && inSystemdService && hasUserBus && !alreadyScoped
+	    && !systemdRun.isEmpty())
+	{
+		QStringList scopeArgs;
+		scopeArgs.reserve(args.size() + 6);
+		scopeArgs << QStringLiteral("--user") << QStringLiteral("--scope")
+		          << QStringLiteral("--slice=app.slice") << QStringLiteral("--quiet")
+		          << QStringLiteral("--") << cmd;
+		scopeArgs.append(args);
+		process.setProgram(systemdRun);
+		process.setArguments(scopeArgs);
+	} else {
+		process.setProgram(cmd);
+		process.setArguments(args);
+	}
+
+	if (inSystemdService) {
+		process.setChildProcessModifier([]() {
+			const int fd = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+			if (fd >= 0) {
+				const auto ignored = ::write(fd, "0", 1);
+				(void) ignored;
+				::close(fd);
+			}
+		});
+	}
 
 	process.setStandardInputFile(QProcess::nullDevice());
 
