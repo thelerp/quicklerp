@@ -17,6 +17,7 @@ jobs:
   build-and-test:
     name: Build & CTest (${{ matrix.label }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +80,7 @@ jobs:
   clang-format:
     name: Code Style (clang-format)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     container:
       image: archlinux:latest
     steps:
@@ -100,6 +102,7 @@ jobs:
   zizmor:
     name: Workflow Security Lint (zizmor)
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       security-events: write
